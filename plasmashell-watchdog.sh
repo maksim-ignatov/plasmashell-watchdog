@@ -7,22 +7,28 @@
 # While the shell answers, this script does nothing and logs nothing.
 #
 # Tunables (environment variables, see README):
-#   PLASMASHELL_WATCHDOG_UNIT        systemd user unit to watch
-#   PLASMASHELL_WATCHDOG_DEST        D-Bus name that must answer
-#   PLASMASHELL_WATCHDOG_THRESHOLD   consecutive failures before restart (3)
-#   PLASMASHELL_WATCHDOG_TIMEOUT     D-Bus probe timeout in seconds (5)
-#   PLASMASHELL_WATCHDOG_GRACE       seconds to leave a fresh shell alone (25)
-#   PLASMASHELL_WATCHDOG_COOLDOWN    minimum seconds between restarts (60)
-#   PLASMASHELL_WATCHDOG_STATE_DIR   state directory
-#   PLASMASHELL_WATCHDOG_TAG         logger tag
+#   PLASMASHELL_WATCHDOG_UNIT            systemd user unit to watch
+#   PLASMASHELL_WATCHDOG_DEST            D-Bus name that must answer
+#   PLASMASHELL_WATCHDOG_OBJECT_PATH     D-Bus object path to probe
+#   PLASMASHELL_WATCHDOG_SESSION_TARGET  session target that must be active
+#   PLASMASHELL_WATCHDOG_BINARY          binary that must exist
+#   PLASMASHELL_WATCHDOG_PACMAN_LOCK     package-manager lock to respect
+#   PLASMASHELL_WATCHDOG_THRESHOLD       consecutive failures before restart (3)
+#   PLASMASHELL_WATCHDOG_TIMEOUT         D-Bus probe timeout in seconds (5)
+#   PLASMASHELL_WATCHDOG_GRACE           seconds to leave a fresh shell alone (25)
+#   PLASMASHELL_WATCHDOG_COOLDOWN        minimum seconds between restarts (60)
+#   PLASMASHELL_WATCHDOG_STATE_DIR       state directory
+#   PLASMASHELL_WATCHDOG_TAG             logger tag
 set -u
 
-PATH="/usr/local/bin:/usr/bin:/bin"
+PATH="${PATH:-/usr/local/bin:/usr/bin:/bin}"
 
 UNIT="${PLASMASHELL_WATCHDOG_UNIT:-plasma-plasmashell.service}"
 DEST="${PLASMASHELL_WATCHDOG_DEST:-org.kde.plasmashell}"
-OBJECT_PATH="/PlasmaShell"
-SESSION_TARGET="graphical-session.target"
+OBJECT_PATH="${PLASMASHELL_WATCHDOG_OBJECT_PATH:-/PlasmaShell}"
+SESSION_TARGET="${PLASMASHELL_WATCHDOG_SESSION_TARGET:-graphical-session.target}"
+BINARY="${PLASMASHELL_WATCHDOG_BINARY:-/usr/bin/plasmashell}"
+PACMAN_LOCK="${PLASMASHELL_WATCHDOG_PACMAN_LOCK:-/var/lib/pacman/db.lck}"
 THRESHOLD="${PLASMASHELL_WATCHDOG_THRESHOLD:-3}"
 TIMEOUT="${PLASMASHELL_WATCHDOG_TIMEOUT:-5}"
 GRACE="${PLASMASHELL_WATCHDOG_GRACE:-25}"
@@ -47,8 +53,8 @@ flock -n 9 || exit 0
 now=$(date +%s)
 
 # stay out of the way while packages are being upgraded
-[ -e /var/lib/pacman/db.lck ] && exit 0
-[ -x /usr/bin/plasmashell ] || exit 0
+[ -e "$PACMAN_LOCK" ] && exit 0
+[ -x "$BINARY" ] || exit 0
 
 # only run inside an active graphical session (skip greeter, logout, shutdown)
 if ! timeout 5 systemctl --user is-active --quiet "$SESSION_TARGET" 2>/dev/null; then
@@ -76,11 +82,16 @@ restart_shell() {
 
     logger -p user.warning -t "$TAG" "restarting $UNIT: $reason"
 
-    # SIGKILL: a deadlocked shell ignores SIGTERM
-    timeout 10 systemctl --user kill -s SIGKILL "$UNIT" >/dev/null 2>&1 || {
-        p=$(pgrep -x plasmashell | head -1)
-        [ -n "$p" ] && kill -9 "$p" 2>/dev/null
-    }
+    # SIGKILL only an active (deadlocked) shell: it ignores SIGTERM.
+    # For inactive/failed units a plain start is enough.
+    if [ "$state" = "active" ]; then
+        timeout 10 systemctl --user kill -s SIGKILL "$UNIT" >/dev/null 2>&1 || {
+            if [ "$UNIT" = "plasma-plasmashell.service" ]; then
+                p=$(pgrep -x plasmashell | head -1)
+                [ -n "$p" ] && kill -9 "$p" 2>/dev/null
+            fi
+        }
+    fi
     sleep 2
     timeout 10 systemctl --user reset-failed "$UNIT" >/dev/null 2>&1 || true
     timeout 10 systemctl --user start "$UNIT" >/dev/null 2>&1 || true

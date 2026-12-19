@@ -105,16 +105,20 @@ journalctl --user -u plasmashell-watchdog.service -t plasmashell-watchdog
 systemctl --user show plasmashell-watchdog.service -p Result -p ExecMainExitTimestamp
 ```
 
-### Self-test
-
-Safely exercises detect → `SIGKILL` → restart against a throwaway systemd
-unit; the real shell is never touched:
+### Tests
 
 ```bash
-./tests/selftest.sh
+./tests/run.sh
 ```
 
-Expected: `PASS: hung unit detected and restarted (pid ... -> ...)`.
+| Suite | What it covers | Requirements |
+|---|---|---|
+| `tests/test-install.sh` | install into a throwaway `HOME` + mocked `systemctl`, idempotent reinstall, `--uninstall`, unrelated files preserved, `--help`, bad option, root refusal | none |
+| `tests/test-watchdog.sh` | healthy probe, failure counting, threshold → `SIGKILL` + `reset-failed` + `start`, grace, cooldown, corrupt state, inactive session, pacman lock, missing binary, inactive unit, activating unit — with mocked `systemctl`/`gdbus`/`logger` | none |
+| `tests/selftest.sh` | real systemd integration: detects a hung throwaway unit, kills it, verifies a new PID, grace period | systemd user session + session D-Bus (skips otherwise) |
+
+`tests/run.sh` exits non-zero if anything fails; a skipped suite is not a
+failure.
 
 ## Configuration
 
@@ -140,6 +144,10 @@ Environment=PLASMASHELL_WATCHDOG_COOLDOWN=60
 | `PLASMASHELL_WATCHDOG_COOLDOWN` | `60` | Minimum seconds between restarts |
 | `PLASMASHELL_WATCHDOG_UNIT` | `plasma-plasmashell.service` | Unit to watch |
 | `PLASMASHELL_WATCHDOG_DEST` | `org.kde.plasmashell` | D-Bus name to probe |
+| `PLASMASHELL_WATCHDOG_OBJECT_PATH` | `/PlasmaShell` | D-Bus object path to probe |
+| `PLASMASHELL_WATCHDOG_SESSION_TARGET` | `graphical-session.target` | Session target that must be active |
+| `PLASMASHELL_WATCHDOG_BINARY` | `/usr/bin/plasmashell` | Binary that must exist |
+| `PLASMASHELL_WATCHDOG_PACMAN_LOCK` | `/var/lib/pacman/db.lck` | Package-manager lock to respect |
 | `PLASMASHELL_WATCHDOG_STATE_DIR` | `$XDG_RUNTIME_DIR/plasmashell-watchdog` | State directory |
 | `PLASMASHELL_WATCHDOG_TAG` | `plasmashell-watchdog` | `logger` tag |
 

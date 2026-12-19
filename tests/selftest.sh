@@ -1,6 +1,7 @@
 #!/bin/bash
-# Safe self-test: runs the watchdog against a throwaway systemd unit.
+# Integration self-test: runs the watchdog against throwaway systemd units.
 # The real plasmashell is never touched.
+# Exits 77 (skip) when no systemd user session or session D-Bus is available.
 set -u
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -9,7 +10,7 @@ UNIT_BASE="plasmashell-watchdog-selftest-$$"
 UNIT="${UNIT_BASE}.service"
 STATE_DIR="$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/plasmashell-watchdog-selftest.XXXXXX")" || exit 1
 
-# shellcheck disable=SC2329  # invoked indirectly via trap
+# shellcheck disable=SC2329  # invoked via trap
 cleanup() {
     systemctl --user stop "$UNIT" >/dev/null 2>&1 || true
     systemctl --user reset-failed "$UNIT" >/dev/null 2>&1 || true
@@ -17,63 +18,81 @@ cleanup() {
 }
 trap cleanup EXIT
 
-[ -x "$WATCHDOG" ] || { echo "FAIL: $WATCHDOG is not executable"; exit 1; }
+fail() { echo "FAIL: $*"; exit 1; }
 
-if ! systemd-run --user --unit="$UNIT_BASE" -p Restart=always sleep 300 >/dev/null 2>&1; then
+[ -x "$WATCHDOG" ] || fail "$WATCHDOG is not executable"
+
+systemctl --user is-system-running >/dev/null 2>&1 || {
+    echo "SKIP: no systemd user session"
+    exit 77
+}
+gdbus call --session --dest org.freedesktop.DBus --object-path / \
+    --method org.freedesktop.DBus.Introspectable.Introspect >/dev/null 2>&1 || {
+    echo "SKIP: no session D-Bus"
+    exit 77
+}
+systemd-run --user --unit="$UNIT_BASE" -p Restart=always sleep 300 >/dev/null 2>&1 || {
     echo "SKIP: systemd-run --user is unavailable"
     exit 77
-fi
+}
 sleep 1
 
 before=$(systemctl --user show -p MainPID --value "$UNIT")
 case "$before" in ''|0)
-    echo "FAIL: test unit did not start"
-    exit 1
+    fail "test unit did not start"
     ;;
 esac
 
 export PLASMASHELL_WATCHDOG_UNIT="$UNIT"
-export PLASMASHELL_WATCHDOG_DEST="org.kde.plasmashell.SELFTEST_MISSING"
 export PLASMASHELL_WATCHDOG_STATE_DIR="$STATE_DIR"
 export PLASMASHELL_WATCHDOG_TAG="plasmashell-watchdog-selftest"
-export PLASMASHELL_WATCHDOG_THRESHOLD=2
+export PLASMASHELL_WATCHDOG_BINARY="/bin/true"
+export PLASMASHELL_WATCHDOG_PACMAN_LOCK="$STATE_DIR/no-pacman.lock"
 export PLASMASHELL_WATCHDOG_TIMEOUT=2
 export PLASMASHELL_WATCHDOG_GRACE=1
 export PLASMASHELL_WATCHDOG_COOLDOWN=1
 
-# First failed probe: counter increments, no restart yet.
-"$WATCHDOG"
-fails=$(cat "$STATE_DIR/fails" 2>/dev/null || echo "")
-if [ "$fails" != "1" ]; then
-    echo "FAIL: expected fails=1 after first probe, got '$fails'"
-    exit 1
-fi
-if [ "$(systemctl --user show -p MainPID --value "$UNIT")" != "$before" ]; then
-    echo "FAIL: restarted too early"
-    exit 1
-fi
+SESSION_TARGET="${PLASMASHELL_WATCHDOG_SESSION_TARGET:-graphical-session.target}"
+export PLASMASHELL_WATCHDOG_SESSION_TARGET="$SESSION_TARGET"
+systemctl --user is-active --quiet "$SESSION_TARGET" || {
+    echo "SKIP: session target $SESSION_TARGET is not active"
+    exit 77
+}
 
-# Second failed probe: threshold reached -> SIGKILL; systemd brings the unit back.
+# --- healthy D-Bus name: stale counter is reset, no restart ---
+export PLASMASHELL_WATCHDOG_DEST="org.freedesktop.DBus"
+export PLASMASHELL_WATCHDOG_OBJECT_PATH="/"
+echo 7 > "$STATE_DIR/fails"
+"$WATCHDOG"
+[ "$(cat "$STATE_DIR/fails")" = "0" ] || fail "healthy probe did not reset the counter"
+[ "$(systemctl --user show -p MainPID --value "$UNIT")" = "$before" ] || fail "healthy probe restarted the unit"
+
+# --- first failed probe below threshold: counter increments, no restart ---
+export PLASMASHELL_WATCHDOG_DEST="org.kde.plasmashell.SELFTEST_MISSING"
+export PLASMASHELL_WATCHDOG_OBJECT_PATH="/PlasmaShell"
+export PLASMASHELL_WATCHDOG_THRESHOLD=2
+printf 'garbage\n' > "$STATE_DIR/fails"
+"$WATCHDOG"
+[ "$(cat "$STATE_DIR/fails")" = "1" ] || fail "expected fails=1 after first failed probe"
+[ "$(systemctl --user show -p MainPID --value "$UNIT")" = "$before" ] || fail "restarted before threshold"
+
+# --- second failed probe: SIGKILL; systemd brings the unit back ---
 sleep 1.2
 "$WATCHDOG"
 sleep 2
-
 after=$(systemctl --user show -p MainPID --value "$UNIT")
 case "$after" in ''|0)
-    echo "FAIL: test unit was not restarted"
-    exit 1
+    fail "test unit was not restarted"
     ;;
 esac
-if [ "$after" = "$before" ]; then
-    echo "FAIL: PID did not change after restart"
-    exit 1
-fi
+[ "$after" != "$before" ] || fail "PID did not change after restart"
+[ "$(cat "$STATE_DIR/fails")" = "0" ] || fail "fail counter was not reset after restart"
+[ -n "$(cat "$STATE_DIR/last_restart" 2>/dev/null)" ] || fail "last_restart was not written"
 
-fails=$(cat "$STATE_DIR/fails" 2>/dev/null || echo "")
-if [ "$fails" != "0" ]; then
-    echo "FAIL: fail counter was not reset (got '$fails')"
-    exit 1
-fi
+# --- grace after restart: hands off even if the probe would fail ---
+PLASMASHELL_WATCHDOG_GRACE=300 "$WATCHDOG"
+[ "$(systemctl --user show -p MainPID --value "$UNIT")" = "$after" ] || fail "grace period ignored"
+[ "$(cat "$STATE_DIR/fails")" = "0" ] || fail "counter changed during grace"
 
-echo "PASS: hung unit detected and restarted (pid $before -> $after)"
+echo "PASS: selftest (hung unit restarted: pid $before -> $after)"
 exit 0

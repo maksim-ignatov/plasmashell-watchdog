@@ -10,6 +10,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Syntax check
-        run: bash -n plasmashell-watchdog.sh install.sh tests/selftest.sh
+        run: bash -n plasmashell-watchdog.sh install.sh tests/run.sh tests/test-install.sh tests/test-watchdog.sh tests/selftest.sh
       - name: ShellCheck
-        run: shellcheck plasmashell-watchdog.sh install.sh tests/selftest.sh
+        run: shellcheck plasmashell-watchdog.sh install.sh tests/run.sh tests/test-install.sh tests/test-watchdog.sh tests/selftest.sh
+      - name: Tests (install/uninstall + mocked watchdog; selftest skips without systemd user session)
+        run: ./tests/run.sh

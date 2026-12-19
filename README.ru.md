@@ -107,16 +107,20 @@ journalctl --user -u plasmashell-watchdog.service -t plasmashell-watchdog
 systemctl --user show plasmashell-watchdog.service -p Result -p ExecMainExitTimestamp
 ```
 
-### Самотест
-
-Безопасно проверяет цепочку «обнаружение → `SIGKILL` → перезапуск» на
-временном systemd-юните; реальная оболочка не затрагивается:
+### Тесты
 
 ```bash
-./tests/selftest.sh
+./tests/run.sh
 ```
 
-Ожидаемый вывод: `PASS: hung unit detected and restarted (pid ... -> ...)`.
+| Набор | Что проверяет | Требования |
+|---|---|---|
+| `tests/test-install.sh` | установка во временный `HOME` с замоканным `systemctl`, повторная установка, `--uninstall`, сохранность чужих файлов, `--help`, неверный аргумент, отказ под root | нет |
+| `tests/test-watchdog.sh` | здоровая проверка, подсчёт провалов, порог → `SIGKILL` + `reset-failed` + `start`, grace, cooldown, битый файл состояния, неактивная сессия, lock pacman, отсутствующий бинарник, `inactive`-юнит, `activating`-юнит — с моками `systemctl`/`gdbus`/`logger` | нет |
+| `tests/selftest.sh` | реальная интеграция с systemd: находит зависший временный юнит, убивает его, проверяет новый PID, grace-паузу | пользовательская сессия systemd + session D-Bus (иначе skip) |
+
+`tests/run.sh` возвращает ненулевой код при любом провале; пропуск (skip)
+провалом не считается.
 
 ## Настройка
 
@@ -142,6 +146,10 @@ Environment=PLASMASHELL_WATCHDOG_COOLDOWN=60
 | `PLASMASHELL_WATCHDOG_COOLDOWN` | `60` | Минимальный интервал между перезапусками, с |
 | `PLASMASHELL_WATCHDOG_UNIT` | `plasma-plasmashell.service` | Какой юнит сторожить |
 | `PLASMASHELL_WATCHDOG_DEST` | `org.kde.plasmashell` | Какое D-Bus-имя опрашивать |
+| `PLASMASHELL_WATCHDOG_OBJECT_PATH` | `/PlasmaShell` | D-Bus-путь объекта для опроса |
+| `PLASMASHELL_WATCHDOG_SESSION_TARGET` | `graphical-session.target` | Цель сессии, которая должна быть активна |
+| `PLASMASHELL_WATCHDOG_BINARY` | `/usr/bin/plasmashell` | Бинарник, который должен существовать |
+| `PLASMASHELL_WATCHDOG_PACMAN_LOCK` | `/var/lib/pacman/db.lck` | Lock-файл пакетного менеджера |
 | `PLASMASHELL_WATCHDOG_STATE_DIR` | `$XDG_RUNTIME_DIR/plasmashell-watchdog` | Каталог состояния |
 | `PLASMASHELL_WATCHDOG_TAG` | `plasmashell-watchdog` | Тег `logger` |
 
