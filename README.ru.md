@@ -45,7 +45,7 @@ systemctl --user kill -s SIGKILL plasma-plasmashell.service
    окружениях он вообще не работает;
 2. опрашивает `org.kde.plasmashell` read-only вызовом D-Bus `Introspect`
    через `busctl` (~5 мс, таймаут 5 с);
-3. считает провалы подряд; после **3 подряд** (~45–60 с) шлёт `SIGKILL`,
+3. считает провалы подряд; после **2 подряд** (~20–40 с после зависания) шлёт `SIGKILL`,
    и systemd запускает новую оболочку;
 4. если юнит в состоянии `failed` (упал, и systemd сдался), запускает его
    снова;
@@ -63,7 +63,7 @@ systemctl --user kill -s SIGKILL plasma-plasmashell.service
 Уведомления в Plasma показывает сам plasmashell, поэтому watchdog ждёт, пока
 новая оболочка ответит, и затем показывает уведомление на рабочем столе:
 *«Plasma была перезапущена — Оболочка Plasma зависла и была перезапущена в
-15:42 (no D-Bus reply (3 checks in a row))»* (на английском при не-русской
+15:42 (no D-Bus reply (2 checks in a row))»* (на английском при не-русской
 локали). Отправляется по D-Bus через `busctl`, `notify-send` не нужен; если
 показать его за 10 минут не удалось, оно отбрасывается. Отключается через
 `PLASMASHELL_WATCHDOG_NOTIFY=0`. Полная история остаётся в журнале:
@@ -186,7 +186,7 @@ systemctl --user edit plasmashell-watchdog.service
 
 ```ini
 [Service]
-Environment=PLASMASHELL_WATCHDOG_THRESHOLD=2
+Environment=PLASMASHELL_WATCHDOG_THRESHOLD=3
 Environment=PLASMASHELL_WATCHDOG_TIMEOUT=5
 Environment=PLASMASHELL_WATCHDOG_GRACE=25
 Environment=PLASMASHELL_WATCHDOG_COOLDOWN=60
@@ -194,7 +194,7 @@ Environment=PLASMASHELL_WATCHDOG_COOLDOWN=60
 
 | Переменная | По умолчанию | Смысл |
 |---|---|---|
-| `PLASMASHELL_WATCHDOG_THRESHOLD` | `3` | Провалов подряд до перезапуска |
+| `PLASMASHELL_WATCHDOG_THRESHOLD` | `2` | Провалов подряд до перезапуска |
 | `PLASMASHELL_WATCHDOG_TIMEOUT` | `5` | Таймаут D-Bus-проверки, с |
 | `PLASMASHELL_WATCHDOG_GRACE` | `25` | Сколько секунд не трогать только что перезапущенный шелл |
 | `PLASMASHELL_WATCHDOG_COOLDOWN` | `60` | Минимальный интервал между перезапусками, с |

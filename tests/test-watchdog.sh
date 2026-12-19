@@ -188,8 +188,9 @@ export PLASMASHELL_WATCHDOG_THRESHOLD="bogus"
 export PLASMASHELL_WATCHDOG_TIMEOUT="nope"
 export PLASMASHELL_WATCHDOG_GRACE="x"
 export PLASMASHELL_WATCHDOG_COOLDOWN="y"
-echo 2 > "$STATE/fails"   # default threshold is 3 -> this failure triggers a restart
-"$WATCHDOG"
+"$WATCHDOG"                # default threshold is 2: first failure only counts
+if restarted; then fail "invalid tunables: restarted on the first failure"; fi
+"$WATCHDOG"                # second failure triggers the restart
 [ "$(cat "$STATE/fails")" = "0" ] || fail "invalid tunables: restart did not happen"
 grep -q -- "--user start mock-plasmashell.service" "$SYSLOG" || fail "invalid tunables: unit was not restarted"
 

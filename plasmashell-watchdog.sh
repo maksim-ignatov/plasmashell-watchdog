@@ -18,7 +18,7 @@
 #   PLASMASHELL_WATCHDOG_PACMAN_LOCK       deprecated alias for PKG_LOCKS
 #   PLASMASHELL_WATCHDOG_RESTART_INACTIVE  also start a cleanly stopped unit (0)
 #   PLASMASHELL_WATCHDOG_NOTIFY            desktop notification after a restart (1)
-#   PLASMASHELL_WATCHDOG_THRESHOLD         consecutive failures before restart (3)
+#   PLASMASHELL_WATCHDOG_THRESHOLD         consecutive failures before restart (2)
 #   PLASMASHELL_WATCHDOG_TIMEOUT           D-Bus probe timeout in seconds (5)
 #   PLASMASHELL_WATCHDOG_GRACE             seconds to leave a fresh shell alone (25)
 #   PLASMASHELL_WATCHDOG_COOLDOWN          minimum seconds between restarts (60)
@@ -43,11 +43,11 @@ PKG_PROCS="${PLASMASHELL_WATCHDOG_PKG_PROCS-pacman dpkg rpm dnf dnf5 zypper emer
 PKG_LOCK_MAX_AGE=$(as_int "${PLASMASHELL_WATCHDOG_PKG_LOCK_MAX_AGE:-}" 3600)
 RESTART_INACTIVE=$(as_int "${PLASMASHELL_WATCHDOG_RESTART_INACTIVE:-}" 0)
 NOTIFY=$(as_int "${PLASMASHELL_WATCHDOG_NOTIFY:-}" 1)
-THRESHOLD=$(as_int "${PLASMASHELL_WATCHDOG_THRESHOLD:-}" 3)
+THRESHOLD=$(as_int "${PLASMASHELL_WATCHDOG_THRESHOLD:-}" 2)
 TIMEOUT=$(as_int "${PLASMASHELL_WATCHDOG_TIMEOUT:-}" 5)
 GRACE=$(as_int "${PLASMASHELL_WATCHDOG_GRACE:-}" 25)
 COOLDOWN=$(as_int "${PLASMASHELL_WATCHDOG_COOLDOWN:-}" 60)
-[ "$THRESHOLD" -ge 1 ] || THRESHOLD=3
+[ "$THRESHOLD" -ge 1 ] || THRESHOLD=2
 [ "$TIMEOUT" -ge 1 ] || TIMEOUT=5
 TAG="${PLASMASHELL_WATCHDOG_TAG:-plasmashell-watchdog}"
 MY_UID=$(id -u)

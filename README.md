@@ -44,7 +44,7 @@ Every 15 seconds a systemd timer runs a one-shot check:
    other desktops at all;
 2. probes `org.kde.plasmashell` with a read-only D-Bus `Introspect` call via
    `busctl` (~5 ms, 5 s timeout);
-3. counts consecutive failures; after **3 in a row** (~45–60 s) it sends
+3. counts consecutive failures; after **2 in a row** (~20–40 s after the hang) it sends
    `SIGKILL`, and systemd starts a fresh shell;
 4. if the unit is `failed` (crashed and systemd gave up), starts it again;
 5. leaves the new shell alone for **25 s** and never restarts more often than
@@ -61,7 +61,7 @@ It writes to the journal only when it actually restarts something.
 Plasma shows notifications through plasmashell itself, so the watchdog waits
 until the new shell answers and then shows a desktop notification:
 *"Plasma was restarted — The Plasma shell hung and was restarted at 15:42
-(no D-Bus reply (3 checks in a row))."* (in Russian on a Russian locale).
+(no D-Bus reply (2 checks in a row))."* (in Russian on a Russian locale).
 It is sent over D-Bus with `busctl`, no `notify-send` needed, and dropped if
 it cannot be shown within 10 minutes. Turn it off with
 `PLASMASHELL_WATCHDOG_NOTIFY=0`. The journal keeps the full history:
@@ -183,7 +183,7 @@ systemctl --user edit plasmashell-watchdog.service
 
 ```ini
 [Service]
-Environment=PLASMASHELL_WATCHDOG_THRESHOLD=2
+Environment=PLASMASHELL_WATCHDOG_THRESHOLD=3
 Environment=PLASMASHELL_WATCHDOG_TIMEOUT=5
 Environment=PLASMASHELL_WATCHDOG_GRACE=25
 Environment=PLASMASHELL_WATCHDOG_COOLDOWN=60
@@ -191,7 +191,7 @@ Environment=PLASMASHELL_WATCHDOG_COOLDOWN=60
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `PLASMASHELL_WATCHDOG_THRESHOLD` | `3` | Consecutive failed probes before a restart |
+| `PLASMASHELL_WATCHDOG_THRESHOLD` | `2` | Consecutive failed probes before a restart |
 | `PLASMASHELL_WATCHDOG_TIMEOUT` | `5` | D-Bus probe timeout, seconds |
 | `PLASMASHELL_WATCHDOG_GRACE` | `25` | Seconds to leave a freshly restarted shell alone |
 | `PLASMASHELL_WATCHDOG_COOLDOWN` | `60` | Minimum seconds between restarts |

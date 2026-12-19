@@ -5,6 +5,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- Default `PLASMASHELL_WATCHDOG_THRESHOLD` lowered from 3 to 2: a hung shell
+  is restarted ~20–40 s after the hang instead of ~45–60 s.
+
 ### Added
 
 - Desktop notification after a restart, shown once the new shell answers
