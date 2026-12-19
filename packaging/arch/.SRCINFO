@@ -1,6 +1,6 @@
 pkgbase = plasmashell-watchdog
 	pkgdesc = Quiet systemd user watchdog that restarts a hung KDE Plasma shell
-	pkgver = 0.4.0
+	pkgver = 0.5.0
 	pkgrel = 1
 	url = https://github.com/maksim-ignatov/plasmashell-watchdog
 	install = plasmashell-watchdog.install
@@ -12,7 +12,7 @@ pkgbase = plasmashell-watchdog
 	depends = util-linux
 	depends = coreutils
 	depends = plasma-workspace
-	source = plasmashell-watchdog-0.4.0.tar.gz::https://github.com/maksim-ignatov/plasmashell-watchdog/archive/refs/tags/v0.4.0.tar.gz
-	sha256sums = 9a63a719d536e76c1fb0acda5b2f20083d9b6be620f6ea891728da40d5acd332
+	source = plasmashell-watchdog-0.5.0.tar.gz::https://github.com/maksim-ignatov/plasmashell-watchdog/archive/refs/tags/v0.5.0.tar.gz
+	sha256sums = 753b5c37231d77f00a6d7aba62ef69126e22cd38834b564f447269fbfb588ae4
 
 pkgname = plasmashell-watchdog
