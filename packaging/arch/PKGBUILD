@@ -1,0 +1,27 @@
+# Maintainer: maksim-ignatov <maksim.ignatov.kz@gmail.com>
+pkgname=plasmashell-watchdog
+pkgver=0.4.0
+pkgrel=1
+pkgdesc='Quiet systemd user watchdog that restarts a hung KDE Plasma shell'
+arch=('any')
+url='https://github.com/maksim-ignatov/plasmashell-watchdog'
+license=('MIT')
+depends=('bash' 'systemd' 'procps-ng' 'util-linux' 'coreutils' 'plasma-workspace')
+install=plasmashell-watchdog.install
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('9a63a719d536e76c1fb0acda5b2f20083d9b6be620f6ea891728da40d5acd332')
+
+check() {
+  cd "$pkgname-$pkgver"
+  # hermetic suites only; selftest needs a live user session
+  ./tests/test-files.sh
+  ./tests/test-install.sh
+  ./tests/test-watchdog.sh
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  ./install.sh --system --prefix /usr --destdir "$pkgdir"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+}

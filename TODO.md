@@ -32,8 +32,13 @@ Review before making the project public. Ordered by importance.
 
 ## Left to the owner
 
-- [ ] 12. Commit e-mail `maksim.ignatov.kz@gmail.com` becomes public; switch to
+- [x] 12. (accepted as is) Commit e-mail `maksim.ignatov.kz@gmail.com` becomes public; switch to
       the GitHub noreply address if that is not wanted (old commits keep it
       unless history is rewritten).
-- [ ] 13. AUR `PKGBUILD` (after the first tagged release with `--system`).
+- [x] 13. `PKGBUILD` in `packaging/arch/` (v0.4.0, builds with `makepkg`).
+- [ ] 15. Publish to AUR (needs an AUR account + SSH key): push
+      `packaging/arch/{PKGBUILD,.SRCINFO,plasmashell-watchdog.install}` to
+      `ssh://aur@aur.archlinux.org/plasmashell-watchdog.git`.
+- [ ] 16. GitHub repo description and topics (`kde`, `plasma`, `systemd`,
+      `watchdog`) — set in the repo settings.
 - [x] 14. Run `shellcheck` (clean, via `uvx --from shellcheck-py shellcheck`).

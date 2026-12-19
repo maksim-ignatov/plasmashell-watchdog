@@ -117,6 +117,13 @@ systemd:
 systemctl --user enable --now plasmashell-watchdog.timer
 ```
 
+Готовый `PKGBUILD` для Arch Linux лежит в
+[`packaging/arch/`](packaging/arch/):
+
+```bash
+cd packaging/arch && makepkg -si
+```
+
 ### Удаление
 
 ```bash

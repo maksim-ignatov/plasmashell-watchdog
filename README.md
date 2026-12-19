@@ -114,6 +114,13 @@ It installs `/usr/bin/plasmashell-watchdog`,
 systemctl --user enable --now plasmashell-watchdog.timer
 ```
 
+An Arch Linux `PKGBUILD` built this way lives in
+[`packaging/arch/`](packaging/arch/):
+
+```bash
+cd packaging/arch && makepkg -si
+```
+
 ### Uninstall
 
 ```bash

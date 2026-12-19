@@ -1,0 +1,11 @@
+post_install() {
+  echo ':: Enable the watchdog for your user (no root):'
+  echo '   systemctl --user enable --now plasmashell-watchdog.timer'
+  echo ':: If you used ./install.sh before, remove that copy first:'
+  echo '   ./install.sh --uninstall'
+}
+
+post_upgrade() {
+  echo ':: Reload your user manager to pick up the new units:'
+  echo '   systemctl --user daemon-reload'
+}
