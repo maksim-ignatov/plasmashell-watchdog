@@ -36,7 +36,8 @@ Review before making the project public. Ordered by importance.
       the GitHub noreply address if that is not wanted (old commits keep it
       unless history is rewritten).
 - [x] 13. `PKGBUILD` in `packaging/arch/` (v0.4.0, builds with `makepkg`).
-- [ ] 15. Publish to AUR (needs an AUR account + SSH key): push
+- [ ] 15. Publish to AUR (needs an AUR account + SSH key; registration was
+      paused on 2026-12-19, watch aur-general / Arch news): push
       `packaging/arch/{PKGBUILD,.SRCINFO,plasmashell-watchdog.install}` to
       `ssh://aur@aur.archlinux.org/plasmashell-watchdog.git`.
 - [ ] 16. GitHub repo description and topics (`kde`, `plasma`, `systemd`,
