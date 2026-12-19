@@ -29,10 +29,16 @@ OBJECT_PATH="${PLASMASHELL_WATCHDOG_OBJECT_PATH:-/PlasmaShell}"
 SESSION_TARGET="${PLASMASHELL_WATCHDOG_SESSION_TARGET:-graphical-session.target}"
 BINARY="${PLASMASHELL_WATCHDOG_BINARY:-/usr/bin/plasmashell}"
 PACMAN_LOCK="${PLASMASHELL_WATCHDOG_PACMAN_LOCK:-/var/lib/pacman/db.lck}"
-THRESHOLD="${PLASMASHELL_WATCHDOG_THRESHOLD:-3}"
-TIMEOUT="${PLASMASHELL_WATCHDOG_TIMEOUT:-5}"
-GRACE="${PLASMASHELL_WATCHDOG_GRACE:-25}"
-COOLDOWN="${PLASMASHELL_WATCHDOG_COOLDOWN:-60}"
+# validate numeric tunables: fall back to defaults on garbage or zero
+as_int() {
+    case "$1" in ''|*[!0-9]*) printf '%s\n' "$2" ;; *) printf '%s\n' "$1" ;; esac
+}
+THRESHOLD=$(as_int "${PLASMASHELL_WATCHDOG_THRESHOLD:-}" 3)
+TIMEOUT=$(as_int "${PLASMASHELL_WATCHDOG_TIMEOUT:-}" 5)
+GRACE=$(as_int "${PLASMASHELL_WATCHDOG_GRACE:-}" 25)
+COOLDOWN=$(as_int "${PLASMASHELL_WATCHDOG_COOLDOWN:-}" 60)
+[ "$THRESHOLD" -ge 1 ] || THRESHOLD=3
+[ "$TIMEOUT" -ge 1 ] || TIMEOUT=5
 TAG="${PLASMASHELL_WATCHDOG_TAG:-plasmashell-watchdog}"
 
 RUNTIME="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"

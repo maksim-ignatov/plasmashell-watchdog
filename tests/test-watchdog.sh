@@ -143,6 +143,18 @@ printf 'garbage\n' > "$STATE/fails"
 [ "$(cat "$STATE/fails")" = "1" ] || fail "corrupted counter was not tolerated"
 if restarted; then fail "restarted on a corrupt counter"; fi
 
+# --- invalid numeric tunables fall back to defaults ---
+reset_case
+export MOCK_GDBUS_RC=1
+export PLASMASHELL_WATCHDOG_THRESHOLD="bogus"
+export PLASMASHELL_WATCHDOG_TIMEOUT="nope"
+export PLASMASHELL_WATCHDOG_GRACE="x"
+export PLASMASHELL_WATCHDOG_COOLDOWN="y"
+echo 2 > "$STATE/fails"   # default threshold is 3 -> this failure triggers a restart
+"$WATCHDOG"
+[ "$(cat "$STATE/fails")" = "0" ] || fail "invalid tunables: restart did not happen"
+grep -q -- "--user start mock-plasmashell.service" "$SYSLOG" || fail "invalid tunables: unit was not restarted"
+
 # --- inactive graphical session: skip and reset the counter ---
 reset_case
 echo 1 > "$STATE/fails"

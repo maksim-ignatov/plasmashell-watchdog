@@ -5,7 +5,7 @@ set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 rc=0
 
-for t in test-install.sh test-watchdog.sh selftest.sh; do
+for t in test-files.sh test-install.sh test-watchdog.sh selftest.sh; do
     status=0
     "$DIR/$t" || status=$?
     case "$status" in

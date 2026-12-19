@@ -115,6 +115,7 @@ systemctl --user show plasmashell-watchdog.service -p Result -p ExecMainExitTime
 
 | Набор | Что проверяет | Требования |
 |---|---|---|
+| `tests/test-files.sh` | статические проверки: systemd-юниты, drop-in, пути установщика, расхождение env-переменных в README и скрипте | нет |
 | `tests/test-install.sh` | установка во временный `HOME` с замоканным `systemctl`, повторная установка, `--uninstall`, сохранность чужих файлов, `--help`, неверный аргумент, отказ под root | нет |
 | `tests/test-watchdog.sh` | здоровая проверка, подсчёт провалов, порог → `SIGKILL` + `reset-failed` + `start`, grace, cooldown, битый файл состояния, неактивная сессия, lock pacman, отсутствующий бинарник, `inactive`-юнит, `activating`-юнит — с моками `systemctl`/`gdbus`/`logger` | нет |
 | `tests/selftest.sh` | реальная интеграция с systemd: находит зависший временный юнит, убивает его, проверяет новый PID, grace-паузу | пользовательская сессия systemd + session D-Bus (иначе skip) |
@@ -174,6 +175,10 @@ Kickoff и менеджере задач) — на стороне KDE. Пока 
 перетаскивания в лаунчере/панели задач снижает шанс его срабатывания.
 
 Проект не связан с KDE.
+
+## История изменений
+
+См. [CHANGELOG.md](CHANGELOG.md).
 
 ## Лицензия
 

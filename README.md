@@ -113,6 +113,7 @@ systemctl --user show plasmashell-watchdog.service -p Result -p ExecMainExitTime
 
 | Suite | What it covers | Requirements |
 |---|---|---|
+| `tests/test-files.sh` | static checks: systemd units, drop-in, installer paths, README/script env-var drift | none |
 | `tests/test-install.sh` | install into a throwaway `HOME` + mocked `systemctl`, idempotent reinstall, `--uninstall`, unrelated files preserved, `--help`, bad option, root refusal | none |
 | `tests/test-watchdog.sh` | healthy probe, failure counting, threshold → `SIGKILL` + `reset-failed` + `start`, grace, cooldown, corrupt state, inactive session, pacman lock, missing binary, inactive unit, activating unit — with mocked `systemctl`/`gdbus`/`logger` | none |
 | `tests/selftest.sh` | real systemd integration: detects a hung throwaway unit, kills it, verifies a new PID, grace period | systemd user session + session D-Bus (skips otherwise) |
@@ -173,6 +174,10 @@ avoiding drag-and-drop in the launcher/taskbar lowers the chance of triggering
 it.
 
 Not affiliated with KDE.
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
