@@ -58,6 +58,20 @@ systemctl --user kill -s SIGKILL plasma-plasmashell.service
 
 Пишет в журнал только когда реально что-то перезапускает.
 
+### Вы узнаете, что он сработал
+
+Уведомления в Plasma показывает сам plasmashell, поэтому watchdog ждёт, пока
+новая оболочка ответит, и затем показывает уведомление на рабочем столе:
+*«Plasma была перезапущена — Оболочка Plasma зависла и была перезапущена в
+15:42 (no D-Bus reply (3 checks in a row))»* (на английском при не-русской
+локали). Отправляется по D-Bus через `busctl`, `notify-send` не нужен; если
+показать его за 10 минут не удалось, оно отбрасывается. Отключается через
+`PLASMASHELL_WATCHDOG_NOTIFY=0`. Полная история остаётся в журнале:
+
+```bash
+journalctl --user -t plasmashell-watchdog
+```
+
 ## Незаметность
 
 - Работает целиком в пользовательской сессии — без root, без демона и без
@@ -156,7 +170,7 @@ systemctl --user show plasmashell-watchdog.service -p Result -p ExecMainExitTime
 |---|---|---|
 | `tests/test-files.sh` | статические проверки: systemd-юниты, drop-in, опции установщика, отсутствие `gdbus` в рантайме, расхождение env-переменных в README и скрипте | нет |
 | `tests/test-install.sh` | установка во временный `HOME` с замоканным `systemctl`, повторная установка, `--uninstall`, сохранность чужих файлов, `--no-dropin`, раскладка `--system` в `DESTDIR`, `--help`, неверный аргумент, отказ под root | нет |
-| `tests/test-watchdog.sh` | здоровая проверка, подсчёт провалов, порог → `SIGKILL` + `reset-failed` + `start`, grace, cooldown, битый файл состояния, неактивная сессия, target Plasma по умолчанию, lock-файлы (свежий, устаревший, старый алиас), процессы пакетных менеджеров, поиск `plasmashell` в `PATH`, `failed`-юнит, лог неудачного старта, шелл вне юнита, `inactive`-юнит (по умолчанию и по опции), `activating`-юнит — с моками `systemctl`/`busctl`/`pgrep`/`logger` | нет |
+| `tests/test-watchdog.sh` | здоровая проверка, подсчёт провалов, порог → `SIGKILL` + `reset-failed` + `start`, grace, cooldown, битый файл состояния, неактивная сессия, target Plasma по умолчанию, lock-файлы (свежий, устаревший, старый алиас), процессы пакетных менеджеров, поиск `plasmashell` в `PATH`, `failed`-юнит, лог неудачного старта, уведомление после перезапуска (постановка в очередь, однократная отправка, локализация, повтор, истечение, отключение), шелл вне юнита, `inactive`-юнит (по умолчанию и по опции), `activating`-юнит — с моками `systemctl`/`busctl`/`pgrep`/`logger` | нет |
 | `tests/selftest.sh` | реальная интеграция с systemd: находит зависший временный юнит, убивает его, проверяет новый PID, grace-паузу | пользовательская сессия systemd + session D-Bus (иначе skip) |
 
 `tests/run.sh` возвращает ненулевой код при любом провале; пропуск (skip)
@@ -190,6 +204,7 @@ Environment=PLASMASHELL_WATCHDOG_COOLDOWN=60
 | `PLASMASHELL_WATCHDOG_SESSION_TARGET` | `plasma-workspace.target` | Цель сессии, которая должна быть активна |
 | `PLASMASHELL_WATCHDOG_BINARY` | `plasmashell` из `PATH` | Бинарник, который должен существовать |
 | `PLASMASHELL_WATCHDOG_RESTART_INACTIVE` | `0` | `1`: запускать и штатно остановленный (`inactive`) юнит |
+| `PLASMASHELL_WATCHDOG_NOTIFY` | `1` | `0`: не показывать уведомление после перезапуска |
 | `PLASMASHELL_WATCHDOG_PKG_LOCKS` | `/var/lib/pacman/db.lck` | Lock-файлы через пробел; их наличие означает, что идёт обновление |
 | `PLASMASHELL_WATCHDOG_PKG_LOCK_MAX_AGE` | `3600` | Игнорировать lock-файлы старше стольких секунд (`0`: никогда) |
 | `PLASMASHELL_WATCHDOG_PKG_PROCS` | `pacman dpkg rpm dnf dnf5 zypper emerge xbps-install apk` | Процессы пакетных менеджеров, которых нужно ждать (пусто: никаких) |

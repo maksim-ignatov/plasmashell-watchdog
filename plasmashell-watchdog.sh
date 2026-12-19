@@ -17,6 +17,7 @@
 #   PLASMASHELL_WATCHDOG_PKG_PROCS         package-manager process names to respect
 #   PLASMASHELL_WATCHDOG_PACMAN_LOCK       deprecated alias for PKG_LOCKS
 #   PLASMASHELL_WATCHDOG_RESTART_INACTIVE  also start a cleanly stopped unit (0)
+#   PLASMASHELL_WATCHDOG_NOTIFY            desktop notification after a restart (1)
 #   PLASMASHELL_WATCHDOG_THRESHOLD         consecutive failures before restart (3)
 #   PLASMASHELL_WATCHDOG_TIMEOUT           D-Bus probe timeout in seconds (5)
 #   PLASMASHELL_WATCHDOG_GRACE             seconds to leave a fresh shell alone (25)
@@ -41,6 +42,7 @@ PKG_LOCKS="${PLASMASHELL_WATCHDOG_PKG_LOCKS:-${PLASMASHELL_WATCHDOG_PACMAN_LOCK:
 PKG_PROCS="${PLASMASHELL_WATCHDOG_PKG_PROCS-pacman dpkg rpm dnf dnf5 zypper emerge xbps-install apk}"
 PKG_LOCK_MAX_AGE=$(as_int "${PLASMASHELL_WATCHDOG_PKG_LOCK_MAX_AGE:-}" 3600)
 RESTART_INACTIVE=$(as_int "${PLASMASHELL_WATCHDOG_RESTART_INACTIVE:-}" 0)
+NOTIFY=$(as_int "${PLASMASHELL_WATCHDOG_NOTIFY:-}" 1)
 THRESHOLD=$(as_int "${PLASMASHELL_WATCHDOG_THRESHOLD:-}" 3)
 TIMEOUT=$(as_int "${PLASMASHELL_WATCHDOG_TIMEOUT:-}" 5)
 GRACE=$(as_int "${PLASMASHELL_WATCHDOG_GRACE:-}" 25)
@@ -60,10 +62,13 @@ STATE_DIR="${PLASMASHELL_WATCHDOG_STATE_DIR:-$RUNTIME/plasmashell-watchdog}"
 FAIL_FILE="$STATE_DIR/fails"
 LAST_RESTART_FILE="$STATE_DIR/last_restart"
 STALE_LOCK_FILE="$STATE_DIR/stale_lock_warned"
+NOTIFY_FILE="$STATE_DIR/notify_pending"
+NOTIFY_MAX_AGE=600
 mkdir -p "$STATE_DIR" 2>/dev/null || exit 0
 
 # single instance at a time
-exec 9>"$STATE_DIR/lock" 2>/dev/null || exit 0
+# (braces: a bare "exec ... 2>/dev/null" would silence stderr for the whole run)
+{ exec 9>"$STATE_DIR/lock"; } 2>/dev/null || exit 0
 flock -n 9 || exit 0
 
 now=$(date +%s)
@@ -115,6 +120,42 @@ fi
 
 state=$(timeout 5 systemctl --user is-active "$UNIT" 2>/dev/null) || true
 
+# Tell the user about a restart. Plasma's notification server lives inside
+# plasmashell itself, so this runs on the first healthy probe after the
+# restart, not at restart time. Dropped if it cannot be shown for 10 minutes.
+send_pending_notification() {
+    [ -f "$NOTIFY_FILE" ] || return 0
+    if [ "$NOTIFY" -ne 1 ]; then
+        rm -f "$NOTIFY_FILE"
+        return 0
+    fi
+    read -r when reason < "$NOTIFY_FILE" 2>/dev/null || { rm -f "$NOTIFY_FILE"; return 0; }
+    case "$when" in ''|*[!0-9]*) rm -f "$NOTIFY_FILE"; return 0 ;; esac
+    if [ $((now - when)) -gt "$NOTIFY_MAX_AGE" ]; then
+        rm -f "$NOTIFY_FILE"
+        return 0
+    fi
+    at=$(date -d "@$when" +%H:%M 2>/dev/null || echo "?")
+    case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in
+        ru*)
+            summary="Plasma была перезапущена"
+            body="Оболочка Plasma зависла и была перезапущена в $at ($reason)."
+            ;;
+        *)
+            summary="Plasma was restarted"
+            body="The Plasma shell hung and was restarted at $at ($reason)."
+            ;;
+    esac
+    # "--": the trailing -1 (default expire timeout) is not an option
+    if timeout 5 busctl --user --timeout=3s call -- \
+            org.freedesktop.Notifications /org/freedesktop/Notifications \
+            org.freedesktop.Notifications Notify 'susssasa{sv}i' \
+            "plasmashell-watchdog" 0 "dialog-warning" "$summary" "$body" 0 0 -1 \
+            >/dev/null 2>&1; then
+        rm -f "$NOTIFY_FILE"
+    fi
+}
+
 # a plasmashell of ours running outside the unit (plasmashell --replace,
 # Plasma started without systemd): not ours to manage
 shell_outside_unit() {
@@ -152,6 +193,9 @@ restart_shell() {
 
     echo "$now" > "$LAST_RESTART_FILE"
     echo 0 > "$FAIL_FILE"
+    if [ "$NOTIFY" -eq 1 ]; then
+        echo "$now $reason" > "$NOTIFY_FILE" 2>/dev/null || true
+    fi
 }
 
 case "$state" in
@@ -162,6 +206,7 @@ case "$state" in
                 org.freedesktop.DBus.Introspectable Introspect \
                 >/dev/null 2>&1; then
             echo 0 > "$FAIL_FILE"
+            send_pending_notification
         else
             fails=$(cat "$FAIL_FILE" 2>/dev/null || echo 0)
             case "$fails" in ''|*[!0-9]*) fails=0 ;; esac

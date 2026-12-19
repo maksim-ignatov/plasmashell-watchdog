@@ -12,6 +12,7 @@ STATE="$WORK/state"
 SYSLOG="$WORK/systemctl.log"
 BUSLOG="$WORK/busctl.log"
 PGREPLOG="$WORK/pgrep.log"
+NOTIFYLOG="$WORK/notify.log"
 LOGGERLOG="$WORK/logger.log"
 mkdir -p "$MOCKBIN" "$STATE"
 
@@ -35,6 +36,17 @@ esac
 EOF
 cat > "$MOCKBIN/busctl" <<'EOF'
 #!/bin/bash
+# like the real busctl (getopt): a negative number before "--" is an option
+for a in "$@"; do
+    [ "$a" = "--" ] && break
+    case "$a" in -[0-9]*) echo "busctl: unrecognized option '$a'" >&2; exit 1 ;; esac
+done
+case "$*" in
+    *" Notify "*)
+        printf '%s\n' "$*" >> "$MOCK_NOTIFYLOG"
+        exit "${MOCK_NOTIFY_RC:-0}"
+        ;;
+esac
 printf '%s\n' "$*" >> "$MOCK_BUSLOG"
 exit "${MOCK_BUS_RC:-0}"
 EOF
@@ -59,6 +71,7 @@ export PATH="$MOCKBIN:$PATH"
 export MOCK_SYSLOG="$SYSLOG"
 export MOCK_BUSLOG="$BUSLOG"
 export MOCK_PGREPLOG="$PGREPLOG"
+export MOCK_NOTIFYLOG="$NOTIFYLOG"
 export MOCK_LOGGERLOG="$LOGGERLOG"
 
 export PLASMASHELL_WATCHDOG_UNIT="mock-plasmashell.service"
@@ -68,7 +81,8 @@ export PLASMASHELL_WATCHDOG_TAG="plasmashell-watchdog-test"
 fail() { echo "FAIL: $*"; exit 1; }
 
 reset_case() {
-    rm -f "$STATE/fails" "$STATE/last_restart"
+    rm -f "$STATE/fails" "$STATE/last_restart" "$STATE/notify_pending"
+    : > "$NOTIFYLOG"
     : > "$SYSLOG"
     : > "$BUSLOG"
     : > "$PGREPLOG"
@@ -91,6 +105,10 @@ reset_case() {
     export MOCK_UNIT_STATE=active
     export MOCK_START_RC=0
     export MOCK_PGREP_MATCH=""
+    export MOCK_NOTIFY_RC=0
+    export PLASMASHELL_WATCHDOG_NOTIFY=1
+    export LANG=C
+    unset LC_ALL LC_MESSAGES
 }
 
 restarted() { grep -q -- "--user start mock-plasmashell.service" "$SYSLOG"; }
@@ -298,6 +316,55 @@ if grep -qE -- "kill|--user start|reset-failed" "$SYSLOG"; then
     fail "interfered with an activating unit"
 fi
 [ ! -e "$STATE/fails" ] || fail "activating unit: counter should stay untouched"
+
+# --- notification: queued on restart, shown once the new shell answers ---
+reset_case
+export MOCK_BUS_RC=1
+export PLASMASHELL_WATCHDOG_THRESHOLD=1
+"$WATCHDOG"
+restarted || fail "notify case: no restart"
+[ -s "$STATE/notify_pending" ] || fail "notification was not queued on restart"
+[ ! -s "$NOTIFYLOG" ] || fail "notification sent while the shell was being restarted"
+export MOCK_BUS_RC=0
+export PLASMASHELL_WATCHDOG_GRACE=0
+"$WATCHDOG"
+grep -q "Plasma was restarted" "$NOTIFYLOG" || fail "notification was not sent after recovery"
+grep -q "no D-Bus reply" "$NOTIFYLOG" || fail "notification lacks the reason"
+[ ! -e "$STATE/notify_pending" ] || fail "pending notification was not cleared"
+"$WATCHDOG"
+[ "$(grep -c Notify "$NOTIFYLOG")" = "1" ] || fail "notification sent more than once"
+
+# --- notification localized for Russian locales ---
+reset_case
+export PLASMASHELL_WATCHDOG_GRACE=0
+echo "$(date +%s) unit is 'failed'" > "$STATE/notify_pending"
+LANG=ru_RU.UTF-8 "$WATCHDOG"
+grep -q "Plasma была перезапущена" "$NOTIFYLOG" || fail "Russian notification missing"
+
+# --- notification server unavailable: kept for the next run ---
+reset_case
+export PLASMASHELL_WATCHDOG_GRACE=0
+export MOCK_NOTIFY_RC=1
+echo "$(date +%s) test" > "$STATE/notify_pending"
+"$WATCHDOG"
+[ -s "$STATE/notify_pending" ] || fail "undelivered notification was dropped"
+
+# --- stale pending notification is dropped silently ---
+reset_case
+export PLASMASHELL_WATCHDOG_GRACE=0
+echo "$(( $(date +%s) - 3600 )) test" > "$STATE/notify_pending"
+"$WATCHDOG"
+[ ! -s "$NOTIFYLOG" ] || fail "stale notification was shown"
+[ ! -e "$STATE/notify_pending" ] || fail "stale notification was kept"
+
+# --- NOTIFY=0: nothing queued ---
+reset_case
+export PLASMASHELL_WATCHDOG_NOTIFY=0
+export MOCK_BUS_RC=1
+export PLASMASHELL_WATCHDOG_THRESHOLD=1
+"$WATCHDOG"
+restarted || fail "NOTIFY=0 case: no restart"
+[ ! -e "$STATE/notify_pending" ] || fail "NOTIFY=0 still queued a notification"
 
 echo "PASS: test-watchdog"
 exit 0

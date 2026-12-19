@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Desktop notification after a restart, shown once the new shell answers
+  (Russian or English by locale); `PLASMASHELL_WATCHDOG_NOTIFY=0` disables it.
 - Arch Linux `PKGBUILD` in `packaging/arch/`.
 
 ## [0.4.0] - 2026-12-19
