@@ -1,0 +1,13 @@
+[Unit]
+Description=Watchdog for a hung KDE Plasma shell
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/plasmashell-watchdog.sh
+TimeoutStartSec=60s
+Nice=15
+IOSchedulingClass=idle
+MemoryMax=96M
+CPUQuota=20%
+LogLevelMax=warning

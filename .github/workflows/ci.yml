@@ -1,0 +1,15 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  shell:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Syntax check
+        run: bash -n plasmashell-watchdog.sh install.sh tests/selftest.sh
+      - name: ShellCheck
+        run: shellcheck plasmashell-watchdog.sh install.sh tests/selftest.sh

@@ -1,0 +1,172 @@
+# plasmashell-watchdog
+
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![ci](https://github.com/maksim-ignatov/plasmashell-watchdog/actions/workflows/ci.yml/badge.svg)](https://github.com/maksim-ignatov/plasmashell-watchdog/actions/workflows/ci.yml)
+
+Маленький тихий watchdog для пользовательской сессии systemd, который
+поднимает зависшую оболочку **KDE Plasma**.
+
+Если панель не реагирует на клики, а `plasmashell` жив, но не отвечает по
+D-Bus — watchdog сам перезапустит оболочку.
+
+*Read this in other languages: [English](README.md).*
+
+## Проблема
+
+В KDE Plasma 6.8.x `plasmashell` может уйти в дедлок после ошибки
+drag-and-drop в меню Kickoff (`kicker/ItemListView.qml: TypeError: Cannot read
+property 'dragActive' of null`) или в менеджере задач
+(`taskmanager/main.qml: Don't know how to encode variant of type QMetaType()
+as mime type ""`).
+
+Симптомы:
+
+- панель задач не реагирует на клики;
+- процесс жив, но `org.kde.plasmashell` не отвечает по D-Bus (`NoReply`),
+  из-за чего `spectacle`, `kquitapp6` и другие клиенты зависают;
+- `systemctl --user restart plasma-plasmashell.service` «висит» около 90 с:
+  зависший шелл игнорирует `SIGTERM`;
+- `kquitapp6 plasmashell` висит вечно в ожидании ответа по D-Bus;
+- `Restart=on-failure` в systemd не помогает: процесс не завершается.
+
+Ручное спасение из терминала (работает и без этого проекта):
+
+```bash
+systemctl --user kill -s SIGKILL plasma-plasmashell.service
+# systemd (Restart=on-failure) поднимет новую оболочку через секунду-две
+```
+
+## Что делает
+
+Каждые 15 секунд systemd-таймер запускает разовую проверку:
+
+1. пропускает всё, если графическая сессия не активна
+   (`graphical-session.target`);
+2. опрашивает `org.kde.plasmashell` read-only вызовом D-Bus `Introspect`
+   (~5 мс, таймаут 5 с);
+3. считает провалы подряд; после **3 подряд** (~45–60 с) шлёт `SIGKILL`,
+   и systemd запускает новую оболочку;
+4. даёт новой оболочке **25 с** на старт и не перезапускает чаще одного раза
+   в **60 с**.
+
+Пишет в журнал только когда реально что-то перезапускает.
+
+## Незаметность
+
+- Работает целиком в пользовательской сессии — без root, без демона и без
+  дополнительных пакетов. Зависимости: `bash`, `systemd`, `gdbus`
+  (`glib2`), `logger`, `flock`, `timeout`.
+- Разовый `oneshot`-процесс раз в 15 с, сразу завершается; `flock` не даёт
+  проверкам выполняться параллельно.
+- Низкий приоритет и лимиты: `Nice=15`, `IOSchedulingClass=idle`,
+  `CPUQuota=20%`, `MemoryMax=96M`.
+- У каждого внешнего вызова есть таймаут; вся проверка ограничена 60 с.
+- `LogLevelMax=warning`: пока всё здорово, журнал молчит.
+- Не вмешивается, когда юнит в `activating`/`deactivating`, во время
+  транзакции `pacman` и вне активной графической сессии (логин-экран, выход,
+  выключение).
+- Ставит drop-in с `TimeoutStopSec=10`, чтобы ручной
+  `systemctl --user restart plasma-plasmashell.service` завершался за ≤10 с,
+  а не за ~90 с.
+
+## Установка
+
+```bash
+git clone https://github.com/maksim-ignatov/plasmashell-watchdog.git
+cd plasmashell-watchdog
+./install.sh
+```
+
+Установщик пользовательский (без `sudo`) и копирует:
+
+- `~/.local/bin/plasmashell-watchdog.sh`
+- `~/.config/systemd/user/plasmashell-watchdog.{service,timer}`
+- `~/.config/systemd/user/plasma-plasmashell.service.d/plasmashell-watchdog.conf`
+
+Затем перезагружает менеджер пользователя, включает и запускает таймер.
+
+### Удаление
+
+```bash
+./install.sh --uninstall
+```
+
+## Использование
+
+```bash
+# таймер взведён?
+systemctl --user list-timers plasmashell-watchdog.timer
+
+# выполнить проверку прямо сейчас (молча, если всё в порядке)
+systemctl --user start plasmashell-watchdog.service
+
+# только перезапуски (действия пишутся с уровнем warning)
+journalctl --user -u plasmashell-watchdog.service -t plasmashell-watchdog
+
+# результат последнего запуска
+systemctl --user show plasmashell-watchdog.service -p Result -p ExecMainExitTimestamp
+```
+
+### Самотест
+
+Безопасно проверяет цепочку «обнаружение → `SIGKILL` → перезапуск» на
+временном systemd-юните; реальная оболочка не затрагивается:
+
+```bash
+./tests/selftest.sh
+```
+
+Ожидаемый вывод: `PASS: hung unit detected and restarted (pid ... -> ...)`.
+
+## Настройка
+
+Значения по умолчанию меняются через systemd drop-in:
+
+```bash
+systemctl --user edit plasmashell-watchdog.service
+```
+
+```ini
+[Service]
+Environment=PLASMASHELL_WATCHDOG_THRESHOLD=2
+Environment=PLASMASHELL_WATCHDOG_TIMEOUT=5
+Environment=PLASMASHELL_WATCHDOG_GRACE=25
+Environment=PLASMASHELL_WATCHDOG_COOLDOWN=60
+```
+
+| Переменная | По умолчанию | Смысл |
+|---|---|---|
+| `PLASMASHELL_WATCHDOG_THRESHOLD` | `3` | Провалов подряд до перезапуска |
+| `PLASMASHELL_WATCHDOG_TIMEOUT` | `5` | Таймаут D-Bus-проверки, с |
+| `PLASMASHELL_WATCHDOG_GRACE` | `25` | Сколько секунд не трогать только что перезапущенный шелл |
+| `PLASMASHELL_WATCHDOG_COOLDOWN` | `60` | Минимальный интервал между перезапусками, с |
+| `PLASMASHELL_WATCHDOG_UNIT` | `plasma-plasmashell.service` | Какой юнит сторожить |
+| `PLASMASHELL_WATCHDOG_DEST` | `org.kde.plasmashell` | Какое D-Bus-имя опрашивать |
+| `PLASMASHELL_WATCHDOG_STATE_DIR` | `$XDG_RUNTIME_DIR/plasmashell-watchdog` | Каталог состояния |
+| `PLASMASHELL_WATCHDOG_TAG` | `plasmashell-watchdog` | Тег `logger` |
+
+Интервал проверки задаётся в
+`~/.config/systemd/user/plasmashell-watchdog.timer` (`OnUnitActiveSec=15s`).
+
+## Требования
+
+- KDE Plasma 6 с пользовательским systemd (проверено на Plasma 6.8.3 / 6.8.4,
+  Wayland, CachyOS/Arch, NVIDIA, systemd 262);
+- `gdbus` из `glib2` (обычно уже установлен вместе с Plasma);
+- `bash`, `flock`, `logger`, `timeout` (стандартные утилиты).
+
+Защита от транзакции `pacman` — специфика Arch; на других дистрибутивах она
+просто ничего не делает.
+
+## Область действия
+
+Это обходной путь для бага Plasma, а не его исправление. Watchdog не даёт
+зависшей оболочке испортить сессию; сама причина (QML drag-and-drop в меню
+Kickoff и менеджере задач) — на стороне KDE. Пока баг не исправлен, отказ от
+перетаскивания в лаунчере/панели задач снижает шанс его срабатывания.
+
+Проект не связан с KDE.
+
+## Лицензия
+
+MIT — см. [LICENSE](LICENSE).
