@@ -40,34 +40,46 @@ systemctl --user kill -s SIGKILL plasma-plasmashell.service
 
 Каждые 15 секунд systemd-таймер запускает разовую проверку:
 
-1. пропускает всё, если графическая сессия не активна
-   (`graphical-session.target`);
+1. пропускает всё, если сессия Plasma не активна (`plasma-workspace.target`);
+   сам таймер привязан к этому target, поэтому в GNOME, Sway и других
+   окружениях он вообще не работает;
 2. опрашивает `org.kde.plasmashell` read-only вызовом D-Bus `Introspect`
-   (~5 мс, таймаут 5 с);
+   через `busctl` (~5 мс, таймаут 5 с);
 3. считает провалы подряд; после **3 подряд** (~45–60 с) шлёт `SIGKILL`,
    и systemd запускает новую оболочку;
-4. даёт новой оболочке **25 с** на старт и не перезапускает чаще одного раза
+4. если юнит в состоянии `failed` (упал, и systemd сдался), запускает его
+   снова;
+5. даёт новой оболочке **25 с** на старт и не перезапускает чаще одного раза
    в **60 с**.
+
+Шелл, который вы остановили сами, он не воскрешает: штатно остановленный
+(`inactive`) юнит не трогает, как и `plasmashell`, запущенный вне юнита
+(`plasmashell --replace`, Plasma без systemd).
 
 Пишет в журнал только когда реально что-то перезапускает.
 
 ## Незаметность
 
 - Работает целиком в пользовательской сессии — без root, без демона и без
-  дополнительных пакетов. Зависимости: `bash`, `systemd`, `gdbus`
-  (`glib2`), `logger`, `flock`, `timeout`.
+  дополнительных пакетов. Зависимости: `bash`, `systemd` (`systemctl`,
+  `busctl`), `pgrep` (`procps`), `logger`, `flock` (`util-linux`), `timeout`,
+  `stat` (`coreutils`).
 - Разовый `oneshot`-процесс раз в 15 с, сразу завершается; `flock` не даёт
   проверкам выполняться параллельно.
 - Низкий приоритет и лимиты: `Nice=15`, `IOSchedulingClass=idle`,
   `CPUQuota=20%`, `MemoryMax=96M`.
-- У каждого внешнего вызова есть таймаут; вся проверка ограничена 60 с.
+- У каждого внешнего вызова есть таймаут; вся проверка ограничена 90 с.
 - `LogLevelMax=warning`: пока всё здорово, журнал молчит.
 - Не вмешивается, когда юнит в `activating`/`deactivating`, во время
-  транзакции `pacman` и вне активной графической сессии (логин-экран, выход,
-  выключение).
-- Ставит drop-in с `TimeoutStopSec=10`, чтобы ручной
+  обновления пакетов и вне активной сессии Plasma (логин-экран, выход,
+  выключение). Обновление определяется по свежему lock-файлу pacman/libalpm
+  или по запущенному процессу `pacman`, `dpkg`, `rpm`, `dnf`, `zypper`,
+  `emerge`, `xbps-install` или `apk`. Lock-файл старше часа (остался от
+  упавшей транзакции) игнорируется, в журнал об этом пишется один раз.
+- Ставит drop-in с `TimeoutStopSec=10` **для штатного юнита Plasma
+  `plasma-plasmashell.service`**, чтобы ручной
   `systemctl --user restart plasma-plasmashell.service` завершался за ≤10 с,
-  а не за ~90 с.
+  а не за ~90 с. Отключается через `./install.sh --no-dropin`.
 
 ## Установка
 
@@ -84,6 +96,26 @@ cd plasmashell-watchdog
 - `~/.config/systemd/user/plasma-plasmashell.service.d/plasmashell-watchdog.conf`
 
 Затем перезагружает менеджер пользователя, включает и запускает таймер.
+`./install.sh --no-dropin` не ставит (и удаляет ранее поставленный) drop-in
+с `TimeoutStopSec`.
+
+### Пакеты дистрибутивов
+
+`install.sh --system` раскладывает файлы для пакета и не трогает запущенный
+systemd:
+
+```bash
+./install.sh --system --prefix /usr --destdir "$pkgdir"   # например, в PKGBUILD
+```
+
+Ставит `/usr/bin/plasmashell-watchdog`,
+`/usr/lib/systemd/user/plasmashell-watchdog.{service,timer}` (`ExecStart`
+указывает на установленный скрипт) и drop-in (если нет `--no-dropin`).
+Каждый пользователь затем включает таймер:
+
+```bash
+systemctl --user enable --now plasmashell-watchdog.timer
+```
 
 ### Удаление
 
@@ -115,9 +147,9 @@ systemctl --user show plasmashell-watchdog.service -p Result -p ExecMainExitTime
 
 | Набор | Что проверяет | Требования |
 |---|---|---|
-| `tests/test-files.sh` | статические проверки: systemd-юниты, drop-in, пути установщика, расхождение env-переменных в README и скрипте | нет |
-| `tests/test-install.sh` | установка во временный `HOME` с замоканным `systemctl`, повторная установка, `--uninstall`, сохранность чужих файлов, `--help`, неверный аргумент, отказ под root | нет |
-| `tests/test-watchdog.sh` | здоровая проверка, подсчёт провалов, порог → `SIGKILL` + `reset-failed` + `start`, grace, cooldown, битый файл состояния, неактивная сессия, lock pacman, отсутствующий бинарник, `inactive`-юнит, `activating`-юнит — с моками `systemctl`/`gdbus`/`logger` | нет |
+| `tests/test-files.sh` | статические проверки: systemd-юниты, drop-in, опции установщика, отсутствие `gdbus` в рантайме, расхождение env-переменных в README и скрипте | нет |
+| `tests/test-install.sh` | установка во временный `HOME` с замоканным `systemctl`, повторная установка, `--uninstall`, сохранность чужих файлов, `--no-dropin`, раскладка `--system` в `DESTDIR`, `--help`, неверный аргумент, отказ под root | нет |
+| `tests/test-watchdog.sh` | здоровая проверка, подсчёт провалов, порог → `SIGKILL` + `reset-failed` + `start`, grace, cooldown, битый файл состояния, неактивная сессия, target Plasma по умолчанию, lock-файлы (свежий, устаревший, старый алиас), процессы пакетных менеджеров, поиск `plasmashell` в `PATH`, `failed`-юнит, лог неудачного старта, шелл вне юнита, `inactive`-юнит (по умолчанию и по опции), `activating`-юнит — с моками `systemctl`/`busctl`/`pgrep`/`logger` | нет |
 | `tests/selftest.sh` | реальная интеграция с systemd: находит зависший временный юнит, убивает его, проверяет новый PID, grace-паузу | пользовательская сессия systemd + session D-Bus (иначе skip) |
 
 `tests/run.sh` возвращает ненулевой код при любом провале; пропуск (skip)
@@ -148,9 +180,13 @@ Environment=PLASMASHELL_WATCHDOG_COOLDOWN=60
 | `PLASMASHELL_WATCHDOG_UNIT` | `plasma-plasmashell.service` | Какой юнит сторожить |
 | `PLASMASHELL_WATCHDOG_DEST` | `org.kde.plasmashell` | Какое D-Bus-имя опрашивать |
 | `PLASMASHELL_WATCHDOG_OBJECT_PATH` | `/PlasmaShell` | D-Bus-путь объекта для опроса |
-| `PLASMASHELL_WATCHDOG_SESSION_TARGET` | `graphical-session.target` | Цель сессии, которая должна быть активна |
-| `PLASMASHELL_WATCHDOG_BINARY` | `/usr/bin/plasmashell` | Бинарник, который должен существовать |
-| `PLASMASHELL_WATCHDOG_PACMAN_LOCK` | `/var/lib/pacman/db.lck` | Lock-файл пакетного менеджера |
+| `PLASMASHELL_WATCHDOG_SESSION_TARGET` | `plasma-workspace.target` | Цель сессии, которая должна быть активна |
+| `PLASMASHELL_WATCHDOG_BINARY` | `plasmashell` из `PATH` | Бинарник, который должен существовать |
+| `PLASMASHELL_WATCHDOG_RESTART_INACTIVE` | `0` | `1`: запускать и штатно остановленный (`inactive`) юнит |
+| `PLASMASHELL_WATCHDOG_PKG_LOCKS` | `/var/lib/pacman/db.lck` | Lock-файлы через пробел; их наличие означает, что идёт обновление |
+| `PLASMASHELL_WATCHDOG_PKG_LOCK_MAX_AGE` | `3600` | Игнорировать lock-файлы старше стольких секунд (`0`: никогда) |
+| `PLASMASHELL_WATCHDOG_PKG_PROCS` | `pacman dpkg rpm dnf dnf5 zypper emerge xbps-install apk` | Процессы пакетных менеджеров, которых нужно ждать (пусто: никаких) |
+| `PLASMASHELL_WATCHDOG_PACMAN_LOCK` | — | Устаревший алиас для `PKG_LOCKS` |
 | `PLASMASHELL_WATCHDOG_STATE_DIR` | `$XDG_RUNTIME_DIR/plasmashell-watchdog` | Каталог состояния |
 | `PLASMASHELL_WATCHDOG_TAG` | `plasmashell-watchdog` | Тег `logger` |
 
@@ -161,11 +197,9 @@ Environment=PLASMASHELL_WATCHDOG_COOLDOWN=60
 
 - KDE Plasma 6 с пользовательским systemd (проверено на Plasma 6.8.3 / 6.8.4,
   Wayland, CachyOS/Arch, NVIDIA, systemd 262);
-- `gdbus` из `glib2` (обычно уже установлен вместе с Plasma);
-- `bash`, `flock`, `logger`, `timeout` (стандартные утилиты).
-
-Защита от транзакции `pacman` — специфика Arch; на других дистрибутивах она
-просто ничего не делает.
+- `bash`, `busctl` (systemd), `pgrep` (procps), `flock`, `logger`
+  (util-linux), `timeout`, `stat` (coreutils) — стандартные утилиты;
+- `plasmashell` в `PATH` (или задайте `PLASMASHELL_WATCHDOG_BINARY`).
 
 ## Область действия
 

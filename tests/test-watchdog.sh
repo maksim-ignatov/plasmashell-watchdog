@@ -1,6 +1,6 @@
 #!/bin/bash
 # Hermetic behaviour tests for plasmashell-watchdog.sh.
-# systemctl, gdbus and logger are mocked; no real units or session are touched.
+# systemctl, busctl, pgrep and logger are mocked; no real units or session are touched.
 set -u
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -10,7 +10,8 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/plasmashell-watchdog-test.XXXXXX")" || exit 1
 MOCKBIN="$WORK/bin"
 STATE="$WORK/state"
 SYSLOG="$WORK/systemctl.log"
-GDBUSLOG="$WORK/gdbus.log"
+BUSLOG="$WORK/busctl.log"
+PGREPLOG="$WORK/pgrep.log"
 LOGGERLOG="$WORK/logger.log"
 mkdir -p "$MOCKBIN" "$STATE"
 
@@ -28,24 +29,36 @@ case "$*" in
         [ "${MOCK_UNIT_STATE:-active}" = "active" ] && exit 0
         exit 3
         ;;
+    *"--user start "*) exit "${MOCK_START_RC:-0}" ;;
     *) exit 0 ;;
 esac
 EOF
-cat > "$MOCKBIN/gdbus" <<'EOF'
+cat > "$MOCKBIN/busctl" <<'EOF'
 #!/bin/bash
-printf '%s\n' "$*" >> "$MOCK_GDBUSLOG"
-exit "${MOCK_GDBUS_RC:-0}"
+printf '%s\n' "$*" >> "$MOCK_BUSLOG"
+exit "${MOCK_BUS_RC:-0}"
+EOF
+# pgrep: "matches" when its arguments contain $MOCK_PGREP_MATCH
+cat > "$MOCKBIN/pgrep" <<'EOF'
+#!/bin/bash
+printf '%s\n' "$*" >> "$MOCK_PGREPLOG"
+if [ -n "${MOCK_PGREP_MATCH:-}" ] && [[ " $* " == *" $MOCK_PGREP_MATCH "* ]]; then
+    echo 12345
+    exit 0
+fi
+exit 1
 EOF
 cat > "$MOCKBIN/logger" <<'EOF'
 #!/bin/bash
 printf '%s\n' "$*" >> "$MOCK_LOGGERLOG"
 exit 0
 EOF
-chmod +x "$MOCKBIN/systemctl" "$MOCKBIN/gdbus" "$MOCKBIN/logger"
+chmod +x "$MOCKBIN/systemctl" "$MOCKBIN/busctl" "$MOCKBIN/pgrep" "$MOCKBIN/logger"
 
 export PATH="$MOCKBIN:$PATH"
 export MOCK_SYSLOG="$SYSLOG"
-export MOCK_GDBUSLOG="$GDBUSLOG"
+export MOCK_BUSLOG="$BUSLOG"
+export MOCK_PGREPLOG="$PGREPLOG"
 export MOCK_LOGGERLOG="$LOGGERLOG"
 
 export PLASMASHELL_WATCHDOG_UNIT="mock-plasmashell.service"
@@ -57,20 +70,27 @@ fail() { echo "FAIL: $*"; exit 1; }
 reset_case() {
     rm -f "$STATE/fails" "$STATE/last_restart"
     : > "$SYSLOG"
-    : > "$GDBUSLOG"
+    : > "$BUSLOG"
+    : > "$PGREPLOG"
     : > "$LOGGERLOG"
     export PLASMASHELL_WATCHDOG_DEST="org.kde.plasmashell"
     export PLASMASHELL_WATCHDOG_OBJECT_PATH="/PlasmaShell"
     export PLASMASHELL_WATCHDOG_SESSION_TARGET="graphical-session.target"
     export PLASMASHELL_WATCHDOG_BINARY="/bin/true"
-    export PLASMASHELL_WATCHDOG_PACMAN_LOCK="$WORK/no-pacman.lock"
+    export PLASMASHELL_WATCHDOG_UNIT="mock-plasmashell.service"
+    export PLASMASHELL_WATCHDOG_PKG_LOCKS="$WORK/no-pacman.lock"
+    export PLASMASHELL_WATCHDOG_PKG_PROCS="fakepkgmgr"
+    export PLASMASHELL_WATCHDOG_RESTART_INACTIVE=0
+    unset PLASMASHELL_WATCHDOG_PACMAN_LOCK PLASMASHELL_WATCHDOG_PKG_LOCK_MAX_AGE
     export PLASMASHELL_WATCHDOG_THRESHOLD=2
     export PLASMASHELL_WATCHDOG_TIMEOUT=2
     export PLASMASHELL_WATCHDOG_GRACE=25
     export PLASMASHELL_WATCHDOG_COOLDOWN=60
-    export MOCK_GDBUS_RC=0
+    export MOCK_BUS_RC=0
     export MOCK_SESSION_RC=0
     export MOCK_UNIT_STATE=active
+    export MOCK_START_RC=0
+    export MOCK_PGREP_MATCH=""
 }
 
 restarted() { grep -q -- "--user start mock-plasmashell.service" "$SYSLOG"; }
@@ -86,7 +106,7 @@ fi
 
 # --- failures below threshold do not restart ---
 reset_case
-export MOCK_GDBUS_RC=1
+export MOCK_BUS_RC=1
 export PLASMASHELL_WATCHDOG_THRESHOLD=3
 "$WATCHDOG"
 "$WATCHDOG"
@@ -95,7 +115,7 @@ if restarted; then fail "restarted below threshold"; fi
 
 # --- threshold reached: SIGKILL + reset-failed + start ---
 reset_case
-export MOCK_GDBUS_RC=1
+export MOCK_BUS_RC=1
 export PLASMASHELL_WATCHDOG_THRESHOLD=2
 echo 1 > "$STATE/fails"
 "$WATCHDOG"
@@ -108,12 +128,12 @@ grep -q "restarting mock-plasmashell.service" "$LOGGERLOG" || fail "restart was 
 
 # --- grace: hands off a freshly restarted shell ---
 : > "$SYSLOG"
-: > "$GDBUSLOG"
+: > "$BUSLOG"
 export PLASMASHELL_WATCHDOG_GRACE=300
 "$WATCHDOG"
 if restarted; then fail "grace period ignored"; fi
 [ "$(cat "$STATE/fails")" = "0" ] || fail "counter changed during grace"
-if [ -s "$GDBUSLOG" ]; then fail "probe ran during grace"; fi
+if [ -s "$BUSLOG" ]; then fail "probe ran during grace"; fi
 
 # --- cooldown: failure is counted, but restart is suppressed ---
 reset_case
@@ -122,7 +142,7 @@ echo "$now" > "$STATE/last_restart"
 export PLASMASHELL_WATCHDOG_GRACE=0
 export PLASMASHELL_WATCHDOG_COOLDOWN=300
 export PLASMASHELL_WATCHDOG_THRESHOLD=1
-export MOCK_GDBUS_RC=1
+export MOCK_BUS_RC=1
 "$WATCHDOG"
 [ "$(cat "$STATE/fails")" = "1" ] || fail "cooldown case: failure was not recorded"
 if restarted; then fail "cooldown ignored"; fi
@@ -136,7 +156,7 @@ grep -q -- "--user kill -s SIGKILL mock-plasmashell.service" "$SYSLOG" || fail "
 
 # --- corrupted counter file is tolerated ---
 reset_case
-export MOCK_GDBUS_RC=1
+export MOCK_BUS_RC=1
 export PLASMASHELL_WATCHDOG_THRESHOLD=2
 printf 'garbage\n' > "$STATE/fails"
 "$WATCHDOG"
@@ -145,7 +165,7 @@ if restarted; then fail "restarted on a corrupt counter"; fi
 
 # --- invalid numeric tunables fall back to defaults ---
 reset_case
-export MOCK_GDBUS_RC=1
+export MOCK_BUS_RC=1
 export PLASMASHELL_WATCHDOG_THRESHOLD="bogus"
 export PLASMASHELL_WATCHDOG_TIMEOUT="nope"
 export PLASMASHELL_WATCHDOG_GRACE="x"
@@ -167,10 +187,37 @@ if restarted; then fail "restarted outside a graphical session"; fi
 reset_case
 echo 1 > "$STATE/fails"
 : > "$WORK/pacman.lock"
+export PLASMASHELL_WATCHDOG_PKG_LOCKS="$WORK/other.lock $WORK/pacman.lock"
+"$WATCHDOG"
+[ "$(cat "$STATE/fails")" = "1" ] || fail "lock guard changed state"
+[ ! -s "$SYSLOG" ] || fail "lock guard called systemctl"
+
+# --- deprecated PACMAN_LOCK alias still works ---
+reset_case
+unset PLASMASHELL_WATCHDOG_PKG_LOCKS
 export PLASMASHELL_WATCHDOG_PACMAN_LOCK="$WORK/pacman.lock"
 "$WATCHDOG"
-[ "$(cat "$STATE/fails")" = "1" ] || fail "pacman guard changed state"
-[ ! -s "$SYSLOG" ] || fail "pacman guard called systemctl"
+[ ! -s "$SYSLOG" ] || fail "PACMAN_LOCK alias ignored"
+
+# --- stale lock is ignored and reported once ---
+reset_case
+touch -d '2 hours ago' "$WORK/pacman.lock"
+export PLASMASHELL_WATCHDOG_PKG_LOCKS="$WORK/pacman.lock"
+export PLASMASHELL_WATCHDOG_PKG_LOCK_MAX_AGE=3600
+"$WATCHDOG"
+[ -s "$BUSLOG" ] || fail "stale lock blocked the probe"
+grep -q "stale package-manager lock" "$LOGGERLOG" || fail "stale lock was not reported"
+"$WATCHDOG"
+[ "$(grep -c "stale package-manager lock" "$LOGGERLOG")" = "1" ] || fail "stale lock reported more than once"
+rm -f "$WORK/pacman.lock"
+
+# --- running package-manager process: skip ---
+reset_case
+echo 1 > "$STATE/fails"
+export MOCK_PGREP_MATCH="fakepkgmgr"
+"$WATCHDOG"
+[ "$(cat "$STATE/fails")" = "1" ] || fail "process guard changed state"
+[ ! -s "$SYSLOG" ] || fail "process guard called systemctl"
 
 # --- missing plasmashell binary: skip ---
 reset_case
@@ -180,14 +227,68 @@ export PLASMASHELL_WATCHDOG_BINARY="$WORK/no-such-binary"
 [ "$(cat "$STATE/fails")" = "1" ] || fail "binary guard changed state"
 [ ! -s "$SYSLOG" ] || fail "binary guard called systemctl"
 
-# --- inactive unit: start it, but never send SIGKILL ---
+# --- default session target is plasma-workspace.target ---
+reset_case
+unset PLASMASHELL_WATCHDOG_SESSION_TARGET
+"$WATCHDOG"
+grep -q -- "--user is-active --quiet plasma-workspace.target" "$SYSLOG" || fail "default session target is not plasma-workspace.target"
+
+# --- default binary comes from PATH; none found: skip ---
+reset_case
+unset PLASMASHELL_WATCHDOG_BINARY
+TOOLS="$WORK/tools"
+mkdir -p "$TOOLS"
+for t in bash id date mkdir flock cat stat timeout sleep head; do
+    ln -sf "$(command -v "$t")" "$TOOLS/$t"
+done
+PATH="$MOCKBIN:$TOOLS" "$WATCHDOG"
+[ ! -s "$SYSLOG" ] || fail "no plasmashell in PATH: watchdog should stay idle"
+: > "$MOCKBIN/plasmashell"
+chmod +x "$MOCKBIN/plasmashell"
+PATH="$MOCKBIN:$TOOLS" "$WATCHDOG"
+[ -s "$SYSLOG" ] || fail "plasmashell in PATH was not found"
+rm -f "$MOCKBIN/plasmashell"
+
+# --- failed unit: start it, but never send SIGKILL ---
+reset_case
+export MOCK_UNIT_STATE=failed
+"$WATCHDOG"
+grep -q -- "--user start mock-plasmashell.service" "$SYSLOG" || fail "failed unit was not started"
+grep -q -- "--user reset-failed mock-plasmashell.service" "$SYSLOG" || fail "failed unit: reset-failed missing"
+if grep -q -- "kill" "$SYSLOG"; then fail "failed unit: kill should not be sent"; fi
+[ "$(cat "$STATE/fails")" = "0" ] || fail "failed unit: counter not reset"
+
+# --- failed start is logged ---
+reset_case
+export MOCK_UNIT_STATE=failed
+export MOCK_START_RC=1
+"$WATCHDOG"
+grep -q "failed to start mock-plasmashell.service" "$LOGGERLOG" || fail "failed start was not logged"
+
+# --- failed real unit, but plasmashell runs outside it: hands off ---
+reset_case
+export PLASMASHELL_WATCHDOG_UNIT="plasma-plasmashell.service"
+export MOCK_UNIT_STATE=failed
+export MOCK_PGREP_MATCH="plasmashell"
+"$WATCHDOG"
+if grep -q -- "--user start" "$SYSLOG"; then fail "started a second shell next to an outside one"; fi
+grep -q -- "-u $(id -u) -x plasmashell" "$PGREPLOG" || fail "pgrep is not limited to the current user"
+
+# --- inactive unit: deliberate stop, hands off by default ---
 reset_case
 export MOCK_UNIT_STATE=inactive
 "$WATCHDOG"
-grep -q -- "--user start mock-plasmashell.service" "$SYSLOG" || fail "inactive unit was not started"
-grep -q -- "--user reset-failed mock-plasmashell.service" "$SYSLOG" || fail "inactive unit: reset-failed missing"
+if grep -qE -- "kill|--user start|reset-failed" "$SYSLOG"; then
+    fail "resurrected a cleanly stopped unit"
+fi
+
+# --- inactive unit with RESTART_INACTIVE=1: start it ---
+reset_case
+export MOCK_UNIT_STATE=inactive
+export PLASMASHELL_WATCHDOG_RESTART_INACTIVE=1
+"$WATCHDOG"
+grep -q -- "--user start mock-plasmashell.service" "$SYSLOG" || fail "RESTART_INACTIVE=1: unit was not started"
 if grep -q -- "kill" "$SYSLOG"; then fail "inactive unit: kill should not be sent"; fi
-[ "$(cat "$STATE/fails")" = "0" ] || fail "inactive unit: counter not reset"
 
 # --- activating unit: hands off ---
 reset_case

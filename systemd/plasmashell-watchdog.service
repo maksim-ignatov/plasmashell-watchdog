@@ -4,8 +4,9 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
+# install.sh --system rewrites this path for distro packages
 ExecStart=%h/.local/bin/plasmashell-watchdog.sh
-TimeoutStartSec=60s
+TimeoutStartSec=90s
 Nice=15
 IOSchedulingClass=idle
 MemoryMax=96M

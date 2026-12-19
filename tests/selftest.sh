@@ -26,8 +26,8 @@ systemctl --user is-system-running >/dev/null 2>&1 || {
     echo "SKIP: no systemd user session"
     exit 77
 }
-gdbus call --session --dest org.freedesktop.DBus --object-path / \
-    --method org.freedesktop.DBus.Introspectable.Introspect >/dev/null 2>&1 || {
+busctl --user call org.freedesktop.DBus / \
+    org.freedesktop.DBus.Introspectable Introspect >/dev/null 2>&1 || {
     echo "SKIP: no session D-Bus"
     exit 77
 }
@@ -47,11 +47,13 @@ export PLASMASHELL_WATCHDOG_UNIT="$UNIT"
 export PLASMASHELL_WATCHDOG_STATE_DIR="$STATE_DIR"
 export PLASMASHELL_WATCHDOG_TAG="plasmashell-watchdog-selftest"
 export PLASMASHELL_WATCHDOG_BINARY="/bin/true"
-export PLASMASHELL_WATCHDOG_PACMAN_LOCK="$STATE_DIR/no-pacman.lock"
+export PLASMASHELL_WATCHDOG_PKG_LOCKS="$STATE_DIR/no-pacman.lock"
+export PLASMASHELL_WATCHDOG_PKG_PROCS=""
 export PLASMASHELL_WATCHDOG_TIMEOUT=2
 export PLASMASHELL_WATCHDOG_GRACE=1
 export PLASMASHELL_WATCHDOG_COOLDOWN=1
 
+# graphical-session.target is enough here: the throwaway unit is not Plasma
 SESSION_TARGET="${PLASMASHELL_WATCHDOG_SESSION_TARGET:-graphical-session.target}"
 export PLASMASHELL_WATCHDOG_SESSION_TARGET="$SESSION_TARGET"
 systemctl --user is-active --quiet "$SESSION_TARGET" || {

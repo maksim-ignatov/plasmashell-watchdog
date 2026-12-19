@@ -39,33 +39,45 @@ systemctl --user kill -s SIGKILL plasma-plasmashell.service
 
 Every 15 seconds a systemd timer runs a one-shot check:
 
-1. skips unless a graphical session is active (`graphical-session.target`);
-2. probes `org.kde.plasmashell` with a read-only D-Bus `Introspect` call
-   (~5 ms, 5 s timeout);
+1. skips unless a Plasma session is active (`plasma-workspace.target`); the
+   timer itself is bound to that target, so it does not run in GNOME, Sway or
+   other desktops at all;
+2. probes `org.kde.plasmashell` with a read-only D-Bus `Introspect` call via
+   `busctl` (~5 ms, 5 s timeout);
 3. counts consecutive failures; after **3 in a row** (~45–60 s) it sends
    `SIGKILL`, and systemd starts a fresh shell;
-4. leaves the new shell alone for **25 s** and never restarts more often than
+4. if the unit is `failed` (crashed and systemd gave up), starts it again;
+5. leaves the new shell alone for **25 s** and never restarts more often than
    once per **60 s**.
+
+It never resurrects a shell you stopped yourself: a cleanly stopped
+(`inactive`) unit is left alone, and so is a `plasmashell` running outside the
+unit (`plasmashell --replace`, Plasma started without systemd).
 
 It writes to the journal only when it actually restarts something.
 
 ## Quiet by default
 
 - Runs entirely in the user session — no root, no daemon, no extra packages.
-  Dependencies: `bash`, `systemd`, `gdbus` (`glib2`), `logger`, `flock`,
-  `timeout`.
+  Dependencies: `bash`, `systemd` (`systemctl`, `busctl`), `pgrep`
+  (`procps`), `logger`, `flock` (`util-linux`), `timeout`, `stat`
+  (`coreutils`).
 - One `oneshot` process every 15 s that exits immediately; a `flock` lock
   prevents overlapping runs.
 - Low priority and capped: `Nice=15`, `IOSchedulingClass=idle`,
   `CPUQuota=20%`, `MemoryMax=96M`.
-- Every external call has a timeout; the whole run is capped at 60 s.
+- Every external call has a timeout; the whole run is capped at 90 s.
 - `LogLevelMax=warning`: the journal stays quiet while everything is healthy.
-- Hands off when the unit is `activating`/`deactivating`, during a `pacman`
-  transaction, or outside an active graphical session (greeter, logout,
-  shutdown).
-- Installs a drop-in with `TimeoutStopSec=10`, so manual
+- Hands off when the unit is `activating`/`deactivating`, during a package
+  upgrade, or outside an active Plasma session (greeter, logout, shutdown).
+  An upgrade is detected by a fresh pacman/libalpm lock file or a running
+  `pacman`, `dpkg`, `rpm`, `dnf`, `zypper`, `emerge`, `xbps-install` or `apk`
+  process. A lock file older than an hour (left by a crashed transaction) is
+  ignored and reported once in the journal.
+- Installs a drop-in with `TimeoutStopSec=10` **for Plasma's own
+  `plasma-plasmashell.service`**, so manual
   `systemctl --user restart plasma-plasmashell.service` finishes in ≤10 s
-  instead of ~90 s.
+  instead of ~90 s. Skip it with `./install.sh --no-dropin`.
 
 ## Install
 
@@ -82,6 +94,25 @@ The installer is user-level (no `sudo`) and copies:
 - `~/.config/systemd/user/plasma-plasmashell.service.d/plasmashell-watchdog.conf`
 
 Then it reloads the user manager, enables and starts the timer.
+`./install.sh --no-dropin` skips (and removes) the `TimeoutStopSec` drop-in.
+
+### Distro packages
+
+`install.sh --system` lays the files out for a package and does not touch a
+running systemd:
+
+```bash
+./install.sh --system --prefix /usr --destdir "$pkgdir"   # e.g. in a PKGBUILD
+```
+
+It installs `/usr/bin/plasmashell-watchdog`,
+`/usr/lib/systemd/user/plasmashell-watchdog.{service,timer}` (with
+`ExecStart` pointing at the installed script) and the drop-in (unless
+`--no-dropin`). Each user then enables the timer:
+
+```bash
+systemctl --user enable --now plasmashell-watchdog.timer
+```
 
 ### Uninstall
 
@@ -113,9 +144,9 @@ systemctl --user show plasmashell-watchdog.service -p Result -p ExecMainExitTime
 
 | Suite | What it covers | Requirements |
 |---|---|---|
-| `tests/test-files.sh` | static checks: systemd units, drop-in, installer paths, README/script env-var drift | none |
-| `tests/test-install.sh` | install into a throwaway `HOME` + mocked `systemctl`, idempotent reinstall, `--uninstall`, unrelated files preserved, `--help`, bad option, root refusal | none |
-| `tests/test-watchdog.sh` | healthy probe, failure counting, threshold → `SIGKILL` + `reset-failed` + `start`, grace, cooldown, corrupt state, inactive session, pacman lock, missing binary, inactive unit, activating unit — with mocked `systemctl`/`gdbus`/`logger` | none |
+| `tests/test-files.sh` | static checks: systemd units, drop-in, installer options, no `gdbus` in the runtime, README/script env-var drift | none |
+| `tests/test-install.sh` | install into a throwaway `HOME` + mocked `systemctl`, idempotent reinstall, `--uninstall`, unrelated files preserved, `--no-dropin`, `--system` layout under `DESTDIR`, `--help`, bad option, root refusal | none |
+| `tests/test-watchdog.sh` | healthy probe, failure counting, threshold → `SIGKILL` + `reset-failed` + `start`, grace, cooldown, corrupt state, inactive session, default Plasma target, lock files (fresh, stale, legacy alias), package-manager processes, `plasmashell` lookup in `PATH`, failed unit, failed start logging, shell outside the unit, inactive unit (default and opt-in), activating unit — with mocked `systemctl`/`busctl`/`pgrep`/`logger` | none |
 | `tests/selftest.sh` | real systemd integration: detects a hung throwaway unit, kills it, verifies a new PID, grace period | systemd user session + session D-Bus (skips otherwise) |
 
 `tests/run.sh` exits non-zero if anything fails; a skipped suite is not a
@@ -146,9 +177,13 @@ Environment=PLASMASHELL_WATCHDOG_COOLDOWN=60
 | `PLASMASHELL_WATCHDOG_UNIT` | `plasma-plasmashell.service` | Unit to watch |
 | `PLASMASHELL_WATCHDOG_DEST` | `org.kde.plasmashell` | D-Bus name to probe |
 | `PLASMASHELL_WATCHDOG_OBJECT_PATH` | `/PlasmaShell` | D-Bus object path to probe |
-| `PLASMASHELL_WATCHDOG_SESSION_TARGET` | `graphical-session.target` | Session target that must be active |
-| `PLASMASHELL_WATCHDOG_BINARY` | `/usr/bin/plasmashell` | Binary that must exist |
-| `PLASMASHELL_WATCHDOG_PACMAN_LOCK` | `/var/lib/pacman/db.lck` | Package-manager lock to respect |
+| `PLASMASHELL_WATCHDOG_SESSION_TARGET` | `plasma-workspace.target` | Session target that must be active |
+| `PLASMASHELL_WATCHDOG_BINARY` | `plasmashell` from `PATH` | Binary that must exist |
+| `PLASMASHELL_WATCHDOG_RESTART_INACTIVE` | `0` | `1`: also start a cleanly stopped (`inactive`) unit |
+| `PLASMASHELL_WATCHDOG_PKG_LOCKS` | `/var/lib/pacman/db.lck` | Space-separated lock files whose presence means an upgrade is running |
+| `PLASMASHELL_WATCHDOG_PKG_LOCK_MAX_AGE` | `3600` | Ignore lock files older than this many seconds (`0`: never ignore) |
+| `PLASMASHELL_WATCHDOG_PKG_PROCS` | `pacman dpkg rpm dnf dnf5 zypper emerge xbps-install apk` | Package-manager processes to wait for (empty: none) |
+| `PLASMASHELL_WATCHDOG_PACMAN_LOCK` | — | Deprecated alias for `PKG_LOCKS` |
 | `PLASMASHELL_WATCHDOG_STATE_DIR` | `$XDG_RUNTIME_DIR/plasmashell-watchdog` | State directory |
 | `PLASMASHELL_WATCHDOG_TAG` | `plasmashell-watchdog` | `logger` tag |
 
@@ -159,11 +194,9 @@ The check interval is set in
 
 - KDE Plasma 6 with a systemd user manager (tested on Plasma 6.8.3 / 6.8.4,
   Wayland, CachyOS/Arch, NVIDIA, systemd 262);
-- `gdbus` from `glib2` (already present on most Plasma installations);
-- `bash`, `flock`, `logger`, `timeout` (standard userland).
-
-The Telegram/pacman guard is Arch-specific; on other distributions it is a
-harmless no-op.
+- `bash`, `busctl` (systemd), `pgrep` (procps), `flock`, `logger`
+  (util-linux), `timeout`, `stat` (coreutils) — all standard userland;
+- `plasmashell` in `PATH` (or set `PLASMASHELL_WATCHDOG_BINARY`).
 
 ## Scope
 

@@ -1,11 +1,14 @@
 [Unit]
 Description=Probe KDE Plasma shell health every 15 seconds
+# run only while a Plasma session is up; stop with it
+PartOf=plasma-workspace.target
+After=plasma-workspace.target
 
 [Timer]
-OnBootSec=1min
+OnActiveSec=1min
 OnUnitActiveSec=15s
 AccuracySec=2s
 Unit=plasmashell-watchdog.service
 
 [Install]
-WantedBy=timers.target
+WantedBy=plasma-workspace.target

@@ -21,12 +21,12 @@ cat > "$MOCKBIN/systemctl" <<'EOF'
 printf '%s\n' "$*" >> "$MOCK_SYSLOG"
 exit 0
 EOF
-: > "$MOCKBIN/gdbus"
+: > "$MOCKBIN/busctl"
 cat > "$ROOTBIN/id" <<'EOF'
 #!/bin/bash
 printf '0\n'
 EOF
-chmod +x "$MOCKBIN/systemctl" "$MOCKBIN/gdbus" "$ROOTBIN/id"
+chmod +x "$MOCKBIN/systemctl" "$MOCKBIN/busctl" "$ROOTBIN/id"
 
 fail() { echo "FAIL: $*"; exit 1; }
 
@@ -58,7 +58,8 @@ case "$out" in
     *) fail "installer did not print its success summary" ;;
 esac
 grep -q -- "--user daemon-reload" "$LOG" || fail "daemon-reload was not called"
-grep -q -- "--user enable --now plasmashell-watchdog.timer" "$LOG" || fail "timer was not enabled"
+grep -q -- "--user reenable plasmashell-watchdog.timer" "$LOG" || fail "timer was not (re)enabled"
+grep -q -- "--user start plasmashell-watchdog.timer" "$LOG" || fail "timer was not started"
 grep -q -- "--user start plasmashell-watchdog.service" "$LOG" || fail "first probe was not run"
 
 # idempotent second install
@@ -99,6 +100,32 @@ run_install "$home" "$LOG" --uninstall >/dev/null 2>&1 || fail "uninstall from p
 # second uninstall is harmless
 run_install "$home" "$LOG" --uninstall >/dev/null 2>&1 || fail "second uninstall failed"
 [ -f "$home/.local/bin/other-tool" ] || fail "unrelated bin file removed by second uninstall"
+
+# --- --no-dropin: no drop-in, and an old one is removed ---
+home="$WORK/home-nodropin"
+run_install "$home" "$LOG" >/dev/null 2>&1 || fail "install before --no-dropin failed"
+[ -f "$home/.config/systemd/user/plasma-plasmashell.service.d/plasmashell-watchdog.conf" ] || fail "drop-in missing before --no-dropin"
+run_install "$home" "$LOG" --no-dropin >/dev/null 2>&1 || fail "--no-dropin install failed"
+[ -x "$home/.local/bin/plasmashell-watchdog.sh" ] || fail "--no-dropin: script missing"
+[ ! -e "$home/.config/systemd/user/plasma-plasmashell.service.d" ] || fail "--no-dropin: drop-in was not removed"
+
+# --- --system: packaging layout under DESTDIR, no systemctl, root allowed ---
+: > "$LOG"
+dest="$WORK/pkgroot"
+MOCK_SYSLOG="$LOG" HOME="$WORK/nohome" PATH="$ROOTBIN:$MOCKBIN:$PATH" \
+    "$INSTALL" --system --prefix /usr --destdir "$dest" >/dev/null 2>&1 || fail "--system install failed"
+[ -x "$dest/usr/bin/plasmashell-watchdog" ] || fail "--system: script missing"
+grep -q '^ExecStart=/usr/bin/plasmashell-watchdog$' "$dest/usr/lib/systemd/user/plasmashell-watchdog.service" || fail "--system: ExecStart not rewritten"
+cmp -s "$REPO_DIR/systemd/plasmashell-watchdog.timer" "$dest/usr/lib/systemd/user/plasmashell-watchdog.timer" || fail "--system: timer differs"
+[ -f "$dest/usr/lib/systemd/user/plasma-plasmashell.service.d/plasmashell-watchdog.conf" ] || fail "--system: drop-in missing"
+[ ! -e "$WORK/nohome" ] || fail "--system touched HOME"
+[ ! -s "$LOG" ] || fail "--system called systemctl"
+
+dest="$WORK/pkgroot-nodropin"
+"$INSTALL" --system --destdir="$dest" --no-dropin >/dev/null 2>&1 || fail "--system --no-dropin failed"
+[ ! -e "$dest/usr/lib/systemd/user/plasma-plasmashell.service.d" ] || fail "--system --no-dropin installed the drop-in"
+
+out="$("$INSTALL" --system --prefix relative 2>&1)" && fail "relative --prefix was accepted"
 
 # --- help, bad option, root refusal ---
 : > "$LOG"

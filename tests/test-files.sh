@@ -24,12 +24,18 @@ has "$SERVICE" '^Nice=' "service Nice missing"
 
 has "$TIMER" '^OnUnitActiveSec=15s$' "timer interval is not 15s"
 has "$TIMER" '^Unit=plasmashell-watchdog\.service$' "timer must activate the watchdog service"
-has "$TIMER" '^WantedBy=timers\.target$' "timer must be wanted by timers.target"
+has "$TIMER" '^WantedBy=plasma-workspace\.target$' "timer must be wanted by plasma-workspace.target"
+has "$TIMER" '^PartOf=plasma-workspace\.target$' "timer must stop with the Plasma session"
 
 has "$DROPIN" '^TimeoutStopSec=10$' "drop-in must set TimeoutStopSec=10"
 
 has "$INSTALL" '\.local/bin' "installer must use .local/bin"
 has "$INSTALL" 'plasma-plasmashell\.service\.d' "installer must install the drop-in"
+has "$INSTALL" '--no-dropin' "installer must offer --no-dropin"
+has "$INSTALL" '--system' "installer must offer --system"
+
+# runtime must not depend on gdbus/glib2
+if grep -q 'gdbus' "$SCRIPT"; then fail "script must probe with busctl, not gdbus"; fi
 
 # README env-var tables must match the variables the script reads
 script_vars="$(grep -oE 'PLASMASHELL_WATCHDOG_[A-Z_]+' "$SCRIPT" | sort -u)"
